@@ -162,6 +162,7 @@ function cardFront(value) {
 const CARD_BACK = './assets/cards/card_back.webp';
 const EYE_SVG =
   '<svg class="eye-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.7-7 10-7 10 7 10 7-3.7 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+const FLIGHT_LEAD_IN_MS = 180;
 
 function cardImage(value, faceUp) {
   return faceUp ? cardFront(value) : CARD_BACK;
@@ -185,8 +186,9 @@ function renderCard({
   const classes = ['card', sizeClass];
   if (selected) classes.push('is-selected');
   if (flash && !empty) classes.push('is-flash');
+  const slotAttr = ownerId ? ` data-slot="${esc(ownerId)}:${index}"` : '';
   if (empty) {
-    return `<div class="${classes.join(' ')} card--empty" aria-label="空位"><span>空</span></div>`;
+    return `<div class="${classes.join(' ')} card--empty"${slotAttr} aria-label="空位"><span>空</span></div>`;
   }
   const trulyFaceUp = faceUp && value !== null && value !== undefined;
   const inner = [
@@ -195,7 +197,6 @@ function renderCard({
     ribbon ? `<span class="card-ribbon">${esc(ribbon)}</span>` : '',
     unknown ? '<span class="card-unknown-mark" aria-hidden="true">?</span>' : '',
   ].join('');
-  const slotAttr = ownerId ? ` data-slot="${esc(ownerId)}:${index}"` : '';
   if (interactive) {
     return `<button type="button" class="${classes.join(' ')}"${slotAttr} data-pick="${kind}" data-owner="${esc(ownerId)}" data-index="${index}" aria-label="${esc(label)}" aria-pressed="${selected ? 'true' : 'false'}">${inner}</button>`;
   }
@@ -479,9 +480,10 @@ function buildFlightPlan(event, oldView, newView) {
   const viewerId = oldView.viewerId;
   const actorId = event.actorId;
   const flights = [];
-  const deck = () => oldRect('.pile[data-pile-anchor="deck"] .pile-card-wrap');
-  const discardRect = () => oldRect('.pile[data-pile-anchor="discard"] .pile-card-wrap');
+  const deckSelector = '.pile[data-pile-anchor="deck"] .pile-card-wrap';
+  const deck = () => oldRect(deckSelector);
   const discard = '.pile[data-pile-anchor="discard"] .pile-card-wrap';
+  const discardRect = () => oldRect(discard);
   const add = (from, to, value, label, options = {}) => {
     if (!from || !to) return;
     flights.push({
@@ -489,11 +491,15 @@ function buildFlightPlan(event, oldView, newView) {
       to,
       value: value === undefined ? null : value,
       label: label || '',
-      delay: options.delay || 0,
-      duration: options.duration || 560,
+      delay: options.delay ?? 0,
+      duration: options.duration ?? 800,
       arc: options.arc ?? -1,
       hideTarget: Boolean(options.hideTarget),
       sizeFrom: options.sizeFrom || '',
+      tone: options.tone || 'is-incoming',
+      sourceKey: options.sourceKey || '',
+      sourceCue: options.sourceCue || '',
+      targetCue: options.targetCue || '',
     });
   };
   const actorIsViewer = actorId === viewerId;
@@ -532,6 +538,11 @@ function buildFlightPlan(event, oldView, newView) {
         hideTarget: actorIsViewer,
         arc: -1,
         sizeFrom: actorIsViewer ? '' : opponentCardSize,
+        duration: 820,
+        tone: 'is-incoming',
+        sourceKey: deckSelector,
+        sourceCue: '牌堆',
+        targetCue: actorIsViewer ? '待定牌' : '',
       },
     );
   } else if (event.kind === 'take-discard') {
@@ -545,6 +556,11 @@ function buildFlightPlan(event, oldView, newView) {
         hideTarget: actorIsViewer,
         arc: -1,
         sizeFrom: actorIsViewer ? '' : opponentCardSize,
+        duration: 820,
+        tone: 'is-incoming',
+        sourceKey: discard,
+        sourceCue: '弃牌堆',
+        targetCue: actorIsViewer ? '待定牌' : '',
       },
     );
   } else if (event.kind === 'discard') {
@@ -556,6 +572,11 @@ function buildFlightPlan(event, oldView, newView) {
       {
         hideTarget: true,
         arc: -1,
+        duration: 820,
+        tone: 'is-outgoing',
+        sourceKey: actorIsViewer ? '' : deckSelector,
+        sourceCue: actorIsViewer ? '' : '牌堆',
+        targetCue: '弃牌堆',
       },
     );
   } else if (event.kind === 'swap') {
@@ -565,9 +586,13 @@ function buildFlightPlan(event, oldView, newView) {
       outgoingValue(event.position),
       `${handLabel(event.position)} → 弃牌堆`,
       {
-        duration: 560,
+        duration: 920,
         hideTarget: true,
         arc: -1,
+        tone: 'is-outgoing',
+        sourceKey: slotSelector(actorId, event.position),
+        sourceCue: handLabel(event.position),
+        targetCue: '弃牌堆',
       },
     );
     add(
@@ -576,10 +601,14 @@ function buildFlightPlan(event, oldView, newView) {
       incomingValue(event.position),
       incomingLabel(event.position),
       {
-        delay: 190,
-        duration: 620,
+        delay: 360,
+        duration: 980,
         hideTarget: true,
         arc: 1,
+        tone: 'is-incoming',
+        sourceKey: actorIsViewer ? '' : event.fromDiscard ? discard : deckSelector,
+        sourceCue: actorIsViewer ? '' : event.fromDiscard ? '弃牌堆' : '牌堆',
+        targetCue: handLabel(event.position),
       },
     );
   } else if (event.kind === 'match') {
@@ -592,10 +621,14 @@ function buildFlightPlan(event, oldView, newView) {
           event.discardedValues?.[index] ?? eventCardValue(oldView, actorId, position),
           `${handLabel(position)} → 弃牌堆`,
           {
-            delay: index * 90,
-            duration: 560,
+            delay: index * 160,
+            duration: 900,
             hideTarget: true,
             arc: -1,
+            tone: 'is-outgoing',
+            sourceKey: slotSelector(actorId, position),
+            sourceCue: handLabel(position),
+            targetCue: '弃牌堆',
           },
         );
       });
@@ -607,10 +640,14 @@ function buildFlightPlan(event, oldView, newView) {
           incomingValue(firstPosition),
           incomingLabel(firstPosition),
           {
-            delay: positions.length * 90 + 150,
-            duration: 620,
+            delay: positions.length * 160 + 250,
+            duration: 980,
             hideTarget: true,
             arc: 1,
+            tone: 'is-incoming',
+            sourceKey: actorIsViewer ? '' : event.fromDiscard ? discard : deckSelector,
+            sourceCue: actorIsViewer ? '' : event.fromDiscard ? '弃牌堆' : '牌堆',
+            targetCue: handLabel(firstPosition),
           },
         );
       }
@@ -621,9 +658,13 @@ function buildFlightPlan(event, oldView, newView) {
         newView.discardTop ?? event.value ?? null,
         `${actorPossessive}待定牌 → 弃牌堆`,
         {
-          duration: 520,
+          duration: 850,
           hideTarget: true,
           arc: -1,
+          tone: 'is-outgoing',
+          sourceKey: actorIsViewer ? '' : event.fromDiscard ? discard : deckSelector,
+          sourceCue: actorIsViewer ? '' : event.fromDiscard ? '弃牌堆' : '牌堆',
+          targetCue: '弃牌堆',
         },
       );
       if (event.penaltyPosition !== null && event.penaltyPosition !== undefined) {
@@ -633,10 +674,14 @@ function buildFlightPlan(event, oldView, newView) {
           null,
           `盲抽惩罚牌 → ${actorPossessive}第 ${event.penaltyPosition + 1} 张`,
           {
-            delay: 200,
-            duration: 580,
+            delay: 320,
+            duration: 920,
             hideTarget: true,
             arc: 1,
+            tone: 'is-incoming',
+            sourceKey: deckSelector,
+            sourceCue: '牌堆',
+            targetCue: handLabel(event.penaltyPosition),
           },
         );
       }
@@ -653,14 +698,31 @@ function buildFlightPlan(event, oldView, newView) {
       slotSelector(targetId, event.targetPosition),
       eventCardValue(oldView, actorId, event.myPosition),
       `${actorSide}第 ${event.myPosition + 1} 张 → ${targetSide}第 ${event.targetPosition + 1} 张`,
-      { duration: 700, hideTarget: true, arc: -1 },
+      {
+        duration: 1040,
+        hideTarget: true,
+        arc: -1,
+        tone: 'is-swap-a',
+        sourceKey: slotSelector(actorId, event.myPosition),
+        sourceCue: `${actorSide}第 ${event.myPosition + 1} 张`,
+        targetCue: `${targetSide}第 ${event.targetPosition + 1} 张`,
+      },
     );
     add(
       oldRect(slotSelector(targetId, event.targetPosition)),
       slotSelector(actorId, event.myPosition),
       eventCardValue(oldView, targetId, event.targetPosition),
       `${targetSide}第 ${event.targetPosition + 1} 张 → ${actorSide}第 ${event.myPosition + 1} 张`,
-      { delay: 90, duration: 700, hideTarget: true, arc: 1 },
+      {
+        delay: 240,
+        duration: 1040,
+        hideTarget: true,
+        arc: 1,
+        tone: 'is-swap-b',
+        sourceKey: slotSelector(targetId, event.targetPosition),
+        sourceCue: `${targetSide}第 ${event.targetPosition + 1} 张`,
+        targetCue: `${actorSide}第 ${event.myPosition + 1} 张`,
+      },
     );
   }
 
@@ -674,23 +736,41 @@ function runFlightPlan(plan) {
     for (const restore of dom.flightLayer._restoreTargets) restore();
   }
   dom.flightLayer.replaceChildren();
+  const leadIn = FLIGHT_LEAD_IN_MS;
   const hiddenTargets = new Map();
+  const cueMap = new Map();
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const routeSvg = document.createElementNS(svgNS, 'svg');
+  routeSvg.setAttribute('class', 'flight-routes');
+  routeSvg.setAttribute('aria-hidden', 'true');
+  routeSvg.setAttribute('width', String(window.innerWidth));
+  routeSvg.setAttribute('height', String(window.innerHeight));
+  dom.flightLayer.append(routeSvg);
+  const addCue = (key, label, finishAt) => {
+    if (!key || !label) return;
+    const id = `${key}|${label}`;
+    const existing = cueMap.get(id);
+    if (existing) existing.finishAt = Math.max(existing.finishAt, finishAt);
+    else cueMap.set(id, { key, label, finishAt });
+  };
   for (const flight of plan.flights) {
     const destination = document.querySelector(flight.to);
     const target = rectOf(destination);
     const source = flight.from;
     if (!destination || !target || !source) continue;
+    const startDelay = leadIn + flight.delay;
+    const finishAt = startDelay + flight.duration;
 
     const sizeRect =
       (flight.sizeFrom ? rectOf(document.querySelector(flight.sizeFrom)) : null) || target;
-    const ghostWidth = sizeRect.width;
-    const ghostHeight = sizeRect.height;
+    const ghostWidth = Math.max(source.width, sizeRect.width);
+    const ghostHeight = Math.max(source.height, sizeRect.height);
     const destinationLeft = target.left + (target.width - ghostWidth) / 2;
     const destinationTop = target.top + (target.height - ghostHeight) / 2;
     const ghostLeft = source.left + (source.width - ghostWidth) / 2;
     const ghostTop = source.top + (source.height - ghostHeight) / 2;
     const ghost = document.createElement('div');
-    ghost.className = 'flight-card';
+    ghost.className = `flight-card ${flight.tone || 'is-incoming'}`;
     ghost.style.left = `${ghostLeft}px`;
     ghost.style.top = `${ghostTop}px`;
     ghost.style.width = `${ghostWidth}px`;
@@ -711,15 +791,58 @@ function runFlightPlan(plan) {
     }
     dom.flightLayer.append(ghost);
 
+    const routeSourceX = source.left + source.width / 2;
+    const routeSourceY = source.top + source.height / 2;
+    const routeTargetX = target.left + target.width / 2;
+    const routeTargetY = target.top + target.height / 2;
+    const routeDx = routeTargetX - routeSourceX;
+    const routeDy = routeTargetY - routeSourceY;
+    const routeDistance = Math.hypot(routeDx, routeDy);
+    if (routeDistance > 2) {
+      const bend = flight.arc * Math.min(92, 26 + routeDistance * 0.1);
+      const controlX = (routeSourceX + routeTargetX) / 2;
+      const controlY = (routeSourceY + routeTargetY) / 2 + bend * 2;
+      const path = document.createElementNS(svgNS, 'path');
+      path.setAttribute(
+        'd',
+        `M ${routeSourceX} ${routeSourceY} Q ${controlX} ${controlY} ${routeTargetX} ${routeTargetY}`,
+      );
+      path.setAttribute('class', `flight-route ${flight.tone || 'is-incoming'}`);
+      routeSvg.append(path);
+      if (typeof path.animate === 'function') {
+        const length = path.getTotalLength();
+        path.style.strokeDasharray = `${length}`;
+        path.style.strokeDashoffset = `${length}`;
+        const routeAnimation = path.animate(
+          [
+            { strokeDashoffset: length, opacity: 0 },
+            { strokeDashoffset: length, opacity: 0.9, offset: 0.08 },
+            { strokeDashoffset: 0, opacity: 0.9, offset: 0.9 },
+            { strokeDashoffset: 0, opacity: 0, offset: 1 },
+          ],
+          {
+            duration: flight.duration,
+            delay: startDelay,
+            easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
+            fill: 'both',
+          },
+        );
+        routeAnimation.onfinish = () => path.remove();
+        routeAnimation.oncancel = () => path.remove();
+      } else {
+        path.remove();
+      }
+    }
+
     const dx = destinationLeft - ghostLeft;
     const dy = destinationTop - ghostTop;
     const distance = Math.hypot(dx, dy);
     const midX = dx * 0.5;
     const midY = dy * 0.5 + flight.arc * Math.min(92, 26 + distance * 0.1);
     const frames = [
-      { transform: 'translate(0, 0) scale(0.94) rotate(0deg)', opacity: 1 },
+      { transform: 'translate(0, 0) scale(0.96) rotate(0deg)', opacity: 1 },
       {
-        transform: `translate(${midX}px, ${midY}px) scale(1.04) rotate(${flight.arc * 2}deg)`,
+        transform: `translate(${midX}px, ${midY}px) scale(1.05) rotate(${flight.arc * 2}deg)`,
         opacity: 1,
         offset: 0.55,
       },
@@ -728,11 +851,10 @@ function runFlightPlan(plan) {
         opacity: 0,
       },
     ];
-    const finishAt = flight.delay + flight.duration;
     if (typeof ghost.animate === 'function') {
       const animation = ghost.animate(frames, {
         duration: flight.duration,
-        delay: flight.delay,
+        delay: startDelay,
         easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
         fill: 'both',
       });
@@ -744,6 +866,24 @@ function runFlightPlan(plan) {
     if (flight.hideTarget) {
       hiddenTargets.set(destination, Math.max(hiddenTargets.get(destination) || 0, finishAt));
     }
+    addCue(flight.sourceKey, flight.sourceCue, finishAt);
+    addCue(flight.to, flight.targetCue, finishAt);
+  }
+  for (const cue of cueMap.values()) {
+    const rect = rectOf(document.querySelector(cue.key));
+    if (!rect) continue;
+    const marker = document.createElement('div');
+    marker.className = 'flight-cue';
+    marker.style.left = `${rect.left}px`;
+    marker.style.top = `${rect.top}px`;
+    marker.style.width = `${rect.width}px`;
+    marker.style.height = `${rect.height}px`;
+    const label = document.createElement('span');
+    label.className = 'flight-cue-label';
+    label.textContent = cue.label;
+    marker.append(label);
+    dom.flightLayer.append(marker);
+    setTimeout(() => marker.remove(), cue.finishAt + 140);
   }
   const restoreFns = [];
   for (const [target, finishAt] of hiddenTargets.entries()) {

@@ -260,7 +260,12 @@ try {
   assert.ok(matchFlightLabels.includes('你的第 1 张 → 弃牌堆'));
   assert.ok(matchFlightLabels.includes('你的第 2 张 → 弃牌堆'));
   assert.ok(matchFlightLabels.includes('摸到的牌 → 第 1 张'));
-  console.log('✓ 配对动画逐个标出手牌位：第 1、2 张 → 弃牌堆，摸到的牌 → 第 1 张');
+  const matchCues = await guest.locator('.flight-cue-label').allInnerTexts();
+  assert.ok(matchCues.includes('你的第 1 张'));
+  assert.ok(matchCues.includes('你的第 2 张'));
+  assert.ok(matchCues.includes('弃牌堆'));
+  assert.equal(await guest.locator('.flight-route').count(), 3);
+  console.log('✓ 配对动画逐个高亮牌位并画出路线：第 1、2 张 → 弃牌堆，摸到的牌 → 第 1 张');
   await wait(
     host,
     () => {
@@ -308,7 +313,20 @@ try {
   const swapFlightLabels = await host.locator('.flight-label').allInnerTexts();
   assert.ok(swapFlightLabels.includes('你的第 1 张 → 弃牌堆'));
   assert.ok(swapFlightLabels.includes('摸到的牌 → 第 1 张'));
-  console.log('✓ 单张换牌动画标出旧牌来自第 1 张，新牌落入第 1 张');
+  const swapCues = await host.locator('.flight-cue-label').allInnerTexts();
+  assert.ok(swapCues.includes('你的第 1 张'));
+  assert.ok(swapCues.includes('弃牌堆'));
+  assert.equal(await host.locator('.flight-route').count(), 2);
+  const swapTimings = await host.evaluate(() =>
+    [...document.querySelectorAll('.flight-card')].map((ghost) => {
+      const animation = ghost.getAnimations()[0];
+      const timing = animation?.effect.getTiming();
+      return { duration: timing?.duration ?? 0, delay: timing?.delay ?? 0 };
+    }),
+  );
+  assert.ok(swapTimings.some((timing) => timing.duration >= 900));
+  assert.ok(swapTimings.some((timing) => timing.delay >= 500));
+  console.log('✓ 单张换牌动画放慢并停顿：高亮第 1 张和弃牌堆，路线分别飞向弃牌堆与第 1 张');
   await wait(
     host,
     () => window.__CABO_DEBUG__.state.engine.players[0].hand[0]?.value === 2,
@@ -399,12 +417,21 @@ try {
     '对手看到访客换入公开牌的动画',
     8_000,
   );
-  await Promise.all([guestPublicFlight, hostPublicFlight]);
+  await hostPublicFlight;
+  const publicHostLabels = await host.locator('.flight-label').allInnerTexts();
+  assert.ok(publicHostLabels.includes('弃牌堆明牌 → 第 2 张'));
+  const publicHostCues = await host.locator('.flight-cue-label').allInnerTexts();
+  assert.ok(publicHostCues.includes('小满的第 2 张'));
+  assert.ok(publicHostCues.includes('弃牌堆'));
+  assert.equal(await host.locator('.flight-route').count(), 2);
+  await guestPublicFlight;
   const publicGuestLabels = await guest.locator('.flight-label').allInnerTexts();
   assert.ok(publicGuestLabels.includes('你的第 2 张 → 弃牌堆'));
   assert.ok(publicGuestLabels.includes('弃牌堆明牌 → 第 2 张'));
-  const publicHostLabels = await host.locator('.flight-label').allInnerTexts();
-  assert.ok(publicHostLabels.includes('弃牌堆明牌 → 第 2 张'));
+  const publicGuestCues = await guest.locator('.flight-cue-label').allInnerTexts();
+  assert.ok(publicGuestCues.includes('你的第 2 张'));
+  assert.ok(publicGuestCues.includes('弃牌堆'));
+  assert.equal(await guest.locator('.flight-route').count(), 2);
   const guestId = await host.evaluate(
     () => window.__CABO_DEBUG__.state.engine.players[1].id,
   );
@@ -446,6 +473,109 @@ try {
   assert.equal(await guest.locator('.slot-memory.is-private').count(), 0);
   assert.equal(await host.locator('.slot-memory.is-private').count(), 0);
   console.log('✓ 弃牌堆换入第 2 张：换入的 6 点正面朝上，访客和对手都看到「公开」');
+
+  // Host blind-swaps its public 10 with the guest's public 5. Both sides must
+  // see the exact two positions and two crossing routes.
+  await wait(
+    host,
+    () => !document.querySelector('.flight-card') && !document.querySelector('.flight-cue'),
+    null,
+    '房主上一段动画结束',
+    8_000,
+  );
+  await wait(
+    guest,
+    () => !document.querySelector('.flight-card') && !document.querySelector('.flight-cue'),
+    null,
+    '访客上一段动画结束',
+    8_000,
+  );
+  await wait(
+    host,
+    () => {
+      const button = document.querySelector('[data-action="draw"]');
+      return button && !button.disabled;
+    },
+    null,
+    '轮到房主进行盲换验证',
+  );
+  await host.evaluate(() => {
+    const { engine, controller } = window.__CABO_DEBUG__.state;
+    const hostPlayer = engine.players[0];
+    const guestPlayer = engine.players[1];
+    hostPlayer.hand = [4, 10, 2, 3].map((value, i) => ({ id: `blind-host-${i}`, value }));
+    hostPlayer.known = [true, true, true, true];
+    hostPlayer.publicKnown = [false, true, false, false];
+    guestPlayer.hand = [1, 13, 5, 7].map((value, i) => ({ id: `blind-guest-${i}`, value }));
+    guestPlayer.known = [true, true, true, true];
+    guestPlayer.publicKnown = [false, false, true, false];
+    engine.pending = { id: 'e2e-swap11', value: 11, fromDiscard: false };
+    engine.currentIndex = 0;
+    engine.turnChangedAt = engine.clock();
+    controller.broadcast();
+  });
+  await host.waitForSelector('[data-action="mode-blind-swap"]', { timeout: 10_000 });
+  await host.locator('[data-action="mode-blind-swap"]').click();
+  await host.locator('[data-pick="own"][data-index="1"]').click();
+  await host.locator('[data-pick="opponent"][data-index="2"]').click();
+  const hostBlindFlight = wait(
+    host,
+    () => {
+      const labels = [...document.querySelectorAll('.flight-label')].map((label) => label.textContent);
+      const cues = [...document.querySelectorAll('.flight-cue-label')].map((label) => label.textContent);
+      return (
+        labels.includes('你的第 2 张 → 小满的第 3 张') &&
+        labels.includes('小满的第 3 张 → 你的第 2 张') &&
+        cues.includes('你的第 2 张') &&
+        cues.includes('小满的第 3 张') &&
+        document.querySelectorAll('.flight-route').length === 2
+      );
+    },
+    null,
+    '房主看到盲换双向牌位',
+    8_000,
+  );
+  const guestBlindFlight = wait(
+    guest,
+    () => {
+      const labels = [...document.querySelectorAll('.flight-label')].map((label) => label.textContent);
+      const cues = [...document.querySelectorAll('.flight-cue-label')].map((label) => label.textContent);
+      return (
+        labels.includes('阿澈的第 2 张 → 你的第 3 张') &&
+        labels.includes('你的第 3 张 → 阿澈的第 2 张') &&
+        cues.includes('阿澈的第 2 张') &&
+        cues.includes('你的第 3 张') &&
+        document.querySelectorAll('.flight-route').length === 2
+      );
+    },
+    null,
+    '访客看到自己被换走的第 3 张和对手第 2 张',
+    8_000,
+  );
+  await hostBlindFlight;
+  const blindTimings = await host.evaluate(() =>
+    [...document.querySelectorAll('.flight-card')].map((ghost) => {
+      const animation = ghost.getAnimations()[0];
+      const timing = animation?.effect.getTiming();
+      return { duration: timing?.duration ?? 0, delay: timing?.delay ?? 0 };
+    }),
+  );
+  assert.ok(blindTimings.length === 2 && blindTimings.every((timing) => timing.duration >= 1000));
+  assert.ok(blindTimings.some((timing) => timing.delay >= 400));
+  await guestBlindFlight;
+  await wait(
+    host,
+    () => {
+      const engine = window.__CABO_DEBUG__.state.engine;
+      return (
+        engine.players[0].hand[1]?.value === 5 &&
+        engine.players[1].hand[2]?.value === 10
+      );
+    },
+    null,
+    '盲换把房主第 2 张和访客第 3 张互换',
+  );
+  console.log('✓ 盲换放慢并高亮双方牌位：交换你的第 2 张与小满的第 3 张，对方视角同样明确');
 
   assert.deepEqual(problems, [], `浏览器控制台出现错误：\n${problems.join('\n')}`);
   console.log('E2E 全部通过。');
