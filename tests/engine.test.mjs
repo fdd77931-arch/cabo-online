@@ -487,6 +487,21 @@ test('score sheet: CABO failure adds 10 to the caller hand and success zeroes th
   assert.deepEqual(Object.values(succeeded.roundScores), [0, 5, 9]);
 });
 
+test('a failed CABO posts hand sum plus 10 to the caller total', () => {
+  const engine = makeTable();
+  setHand(engine, 0, [9, 5]); // 14 points, so the new penalty is 24, not 28.
+  setHand(engine, 1, [4, 2]); // 6 points.
+  assert.equal(engine.action(engine.players[0].id, { type: 'call-cabo' }).ok, true);
+  assert.equal(engine.currentPlayer.id, engine.players[1].id);
+  drawValue(engine, 8);
+  assert.equal(engine.action(engine.players[1].id, { type: 'draw' }).ok, true);
+  assert.equal(engine.action(engine.players[1].id, { type: 'discard' }).ok, true);
+  assert.equal(engine.phase, PHASE.SCORING);
+  assert.equal(engine.lastRound.caboSuccess, false);
+  assert.equal(engine.players[0].totalScore, 24);
+  assert.equal(engine.players[1].totalScore, 6);
+});
+
 test('kamikaze overrides CABO: holder scores zero and everyone else scores fifty', () => {
   const players = [
     { id: 'p0', hand: cards([12, 13, 12, 13]) },
