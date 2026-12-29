@@ -1895,8 +1895,18 @@ function bindEvents() {
   });
 }
 
+function preloadCardAssets() {
+  const back = new Image();
+  back.src = CARD_BACK;
+  for (let value = 0; value <= 13; value += 1) {
+    const image = new Image();
+    image.src = cardFront(value);
+  }
+}
+
 function init() {
   bindEvents();
+  preloadCardAssets();
   const savedName = storageGet(localStorage, NAME_KEY);
   if (savedName) dom.nameInput.value = savedName;
   let roomParam = '';

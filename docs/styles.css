@@ -1839,7 +1839,7 @@ button.pile:disabled {
   border: 0;
   border-radius: clamp(8px, 1vw, 14px);
   padding: 0;
-  background: transparent;
+  background: var(--cream-deep);
   box-shadow: 0 8px 19px rgba(0, 0, 0, 0.29);
   line-height: 0;
   user-select: none;
