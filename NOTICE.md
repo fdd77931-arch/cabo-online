@@ -13,6 +13,7 @@ Changes made for this version:
 - Added an authoritative host-room state machine with individual, filtered
   snapshots for every player, reconnect support and offline autoplay.
 - Added encrypted rooms over MQTT-over-WebSocket and a GitHub Pages build.
+- Added a memory-only bot policy that can fill a table and play turns automatically.
 - Replaced the Pygame client with a responsive Chinese web interface.
 - Re-encoded the original card illustrations as WebP for faster loading.
 

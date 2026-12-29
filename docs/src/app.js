@@ -114,6 +114,10 @@ function initialOf(name) {
   return chars[0] || '?';
 }
 
+function avatarOf(player) {
+  return player?.isAi ? '机' : initialOf(player?.name ?? '');
+}
+
 function storageGet(storage, key) {
   try {
     return storage.getItem(key);
@@ -239,6 +243,7 @@ function headerHtml(view, lobby = false) {
       <div class="header-center">${center}</div>
       <div class="header-actions">
         ${relayPill()}
+        <button class="header-button" type="button" data-action="toggle-log" aria-haspopup="dialog">动态</button>
         <button class="header-button" type="button" data-action="open-rules">玩法</button>
         <button class="header-button" type="button" data-action="request-leave">离开</button>
       </div>
@@ -264,7 +269,7 @@ function renderLobby(view) {
           <span class="seat-avatar" aria-hidden="true">+</span>
           <div class="seat-info">
             <div class="seat-name">还空着</div>
-            <div class="seat-meta">等一位朋友入座</div>
+            <div class="seat-meta">等朋友，或由房主加机器人</div>
           </div>
         </div>`;
       continue;
@@ -272,23 +277,27 @@ function renderLobby(view) {
     const isYou = player.id === view.viewerId;
     const classes = ['seat'];
     if (isYou) classes.push('is-you');
+    if (player.isAi) classes.push('is-bot');
     if (!player.connected) classes.push('is-offline');
     const tags = [];
     if (player.isHost) tags.push('<span class="seat-tag">房主</span>');
     if (isYou) tags.push('<span class="seat-tag is-lime">你</span>');
+    if (player.isAi) tags.push('<span class="seat-tag is-bot">机器人</span>');
     if (!player.connected) tags.push('<span class="seat-tag is-coral">离线</span>');
     if (!tags.length) tags.push('<span class="seat-tag">已入座</span>');
-    const meta = !player.connected
-      ? '暂时离线，正在等待重连'
-      : player.isHost
-        ? '准备开局，等朋友入座'
-        : isYou
-          ? '这是你的座位'
-          : '已入座，等房主发牌';
+    const meta = player.isAi
+      ? '会自动看牌、出牌和叫 CABO'
+      : !player.connected
+        ? '暂时离线，正在等待重连'
+        : player.isHost
+          ? '准备开局，等朋友入座'
+          : isYou
+            ? '这是你的座位'
+            : '已入座，等房主发牌';
     const canRemove = view.viewerIsHost && !player.isHost;
     seats += `
       <div class="${classes.join(' ')}">
-        <span class="seat-avatar" aria-hidden="true">${esc(initialOf(player.name))}</span>
+        <span class="seat-avatar" aria-hidden="true">${esc(avatarOf(player))}</span>
         <div class="seat-info">
           <div class="seat-name"><span>${esc(player.name)}</span>${tags.join('')}</div>
           <div class="seat-meta">${meta}</div>
@@ -297,28 +306,41 @@ function renderLobby(view) {
       </div>`;
   }
 
-  const allConnected = players.every((player) => player.connected);
+  const allHumansConnected = players
+    .filter((player) => !player.isAi)
+    .every((player) => player.connected);
   const count = players.length;
+  const botCount = players.filter((player) => player.isAi).length;
+  const humanCount = count - botCount;
+  const hasHumanGuest = players.some((player) => !player.isHost && !player.isAi);
   let footerControl = '';
   if (view.viewerIsHost) {
-    let disabled = count < 2 || !allConnected;
+    let disabled = count < 2 || !allHumansConnected;
     let label = '开始游戏';
-    if (count < 2) label = '还差 1 位玩家';
-    else if (!allConnected) label = '等待掉线玩家';
+    if (count < 2) label = '还差 1 席（可加机器人）';
+    else if (!allHumansConnected) label = '等待掉线玩家';
+    else if (botCount > 0 && humanCount === 1) label = `开始游戏 · 1 人 + ${botCount} 机`;
     else label = `开始游戏 · ${count} 人`;
     footerControl = `<button class="button button-primary lobby-start" type="button" data-action="start-game" ${disabled ? 'disabled' : ''}>${label}</button>`;
   } else {
     footerControl = '<span class="lobby-waiting"><i aria-hidden="true"></i> 等待房主开始游戏</span>';
   }
+  const addBotButton = view.viewerIsHost
+    ? `<button class="button button-ghost lobby-add-bot" type="button" data-action="add-bot" ${count >= 4 ? 'disabled' : ''}>${count >= 4 ? '座位已满' : '＋ 添加机器人'}</button>`
+    : '';
 
   const title =
-    view.viewerIsHost && count < 4
-      ? '牌桌摆好了，等朋友入座。'
-      : !view.viewerIsHost
-        ? '你已入座，等房主发牌。'
-        : '人齐了，随时可以开局。';
+    !view.viewerIsHost
+      ? '你已入座，等房主发牌。'
+      : count >= 4
+        ? '人齐了，随时可以开局。'
+        : count < 2
+          ? '先请一位朋友，或让机器人入座。'
+          : botCount > 0 && !hasHumanGuest
+            ? '机器人已入座，随时可以开局。'
+            : '牌桌摆好了，等朋友入座。';
   const subtitle = view.viewerIsHost
-    ? '你是今晚的房主。把房间号或邀请链接发给朋友，2–4 人就能开始。'
+    ? '你是今晚的房主。把邀请链接发给朋友；找不到人时，点「添加机器人」也能立刻开局。'
     : '房主开始游戏后，所有人会自动进入牌桌，不需要刷新页面。';
 
   return `
@@ -330,8 +352,11 @@ function renderLobby(view) {
         <p class="lobby-subtitle">${subtitle}</p>
         <div class="seat-grid" aria-label="玩家座位">${seats}</div>
         <div class="lobby-bottom">
-          <span class="lobby-count"><b>${count}</b> / 4 人已入座</span>
-          ${footerControl}
+          <span class="lobby-count"><b>${count}</b> / 4 席已入座${botCount ? ` · ${botCount} 个机器人` : ''}</span>
+          <div class="lobby-controls">
+            ${addBotButton}
+            ${footerControl}
+          </div>
         </div>
       </section>
       <aside class="lobby-side" aria-label="邀请朋友和玩法提示">
@@ -347,6 +372,7 @@ function renderLobby(view) {
           <li><b>1</b><span>朋友打开链接，填个昵称就能加入同一张牌桌。</span></li>
           <li><b>2</b><span>每人 4 张牌，开局先记住最左和最右两张。</span></li>
           <li><b>3</b><span>降低手牌点数，叫出 CABO；累计超过 100 分，最低分获胜。</span></li>
+          <li><b>AI</b><span>找不到人？房主点「添加机器人」，1 位真人也能先练手。</span></li>
         </ol>
         <p class="invite-link-preview" style="border-style: solid; margin-top: 16px">联机提示：房主请保持页面打开并尽量停留在前台，这样朋友才能持续连接房主。房主退出会解散房间。</p>
       </aside>
@@ -415,11 +441,15 @@ function renderOpponents(view, opponents, flashSet, actor) {
       const isTurn = player.id === view.currentPlayerId;
       const isCaller = player.id === view.caboCallerId;
       let status;
-      if (!player.connected) status = '离线 · 自动托管';
-      else if (isTurn) status = '行动中';
-      else if (!player.peekReady) status = '还在记牌';
-      else status = '等待中';
-      if (player.isHost && player.connected) status = `房主 · ${status}`;
+      if (player.isAi) {
+        status = isTurn ? '机器人 · 思考中…' : !player.peekReady ? '机器人 · 记牌中' : '机器人 · 等待中';
+      } else {
+        if (!player.connected) status = '离线 · 自动托管';
+        else if (isTurn) status = '行动中';
+        else if (!player.peekReady) status = '还在记牌';
+        else status = '等待中';
+        if (player.isHost && player.connected) status = `房主 · ${status}`;
+      }
       const cards = player.cards
         .map((card, index) => {
           const reveal = !card.empty ? activeRevealFor(view, player.id, index) : null;
@@ -450,9 +480,9 @@ function renderOpponents(view, opponents, flashSet, actor) {
         })
         .join('');
       return `
-        <section class="opponent ${isTurn ? 'is-turn' : ''} ${player.connected ? '' : 'is-offline'} ${isCaller ? 'is-caller' : ''}" aria-label="${esc(player.name)} 的座位">
+        <section class="opponent ${isTurn ? 'is-turn' : ''} ${player.isAi ? 'is-bot' : ''} ${player.connected ? '' : 'is-offline'} ${isCaller ? 'is-caller' : ''}" aria-label="${esc(player.name)} 的座位">
           <div class="opponent-head">
-            <span class="mini-avatar" aria-hidden="true">${esc(initialOf(player.name))}</span>
+            <span class="mini-avatar" aria-hidden="true">${esc(avatarOf(player))}</span>
             <span class="opponent-name">${esc(player.name)}</span>
             <span class="opponent-score">总分 <b>${player.totalScore}</b></span>
           </div>
@@ -522,6 +552,9 @@ function actionTrayHtml(view, you, actor) {
     if (view.caboCallerId) {
       return `<div class="turn-prompt is-cabo"><strong>CABO!</strong> <span>CABO 已叫，其他玩家各还有一回合${warning ? '；对方暂离，稍后会托管' : ''}。</span></div>`;
     }
+    if (current?.isAi) {
+      return `<div class="turn-prompt"><span class="turn-dots"><strong>${esc(current.name)}</strong> 正在思考</span></div>`;
+    }
     return `<div class="turn-prompt"><span class="turn-dots">等待 <strong>${esc(current?.name ?? '其他玩家')}</strong> 行动</span>${warning ? '<span>对方暂时离线，稍后会自动托管</span>' : ''}</div>`;
   }
   if (state.awaitingAction) {
@@ -537,8 +570,11 @@ function actionTrayHtml(view, you, actor) {
       buttons += actionButton('take-discard', `拿弃牌堆的 ${view.discardTop} 点牌`);
     }
     if (view.canCallCabo) buttons += actionButton('call-cabo', '叫 CABO！', 'is-coral');
+    const prompt = view.caboCallerId
+      ? '<strong>这是你本局的最后一回合。</strong><span>摸一张牌或拿走弃牌堆顶，然后摊牌。</span>'
+      : '<strong>轮到你了。</strong><span>摸一张牌，或者拿走弃牌堆顶——也可以直接叫 CABO。</span>';
     return `
-      <div class="turn-prompt is-yours"><strong>轮到你了。</strong><span>摸一张牌，或者拿走弃牌堆顶——也可以直接叫 CABO。</span></div>
+      <div class="turn-prompt is-yours">${prompt}</div>
       <div class="action-buttons">${buttons}</div>`;
   }
 
@@ -679,9 +715,11 @@ function renderGame(view) {
         : '从牌堆摸一张，或者拿走弃牌堆顶。';
     } else {
       headline = `等待 ${current?.name ?? '玩家'} 行动`;
-      subline = current && !current.connected
-        ? '对方暂时离线，稍后会由房主自动托管。'
-        : '可以趁现在理一理已经记住的牌。';
+      subline = current?.isAi
+        ? '机器人只会用它记住的牌做决定，不会偷看暗牌。'
+        : current && !current.connected
+          ? '对方暂时离线，稍后会由房主自动托管。'
+          : '可以趁现在理一理已经记住的牌。';
       if (current && !current.connected) sublineClass = 'is-warning';
     }
   } else if (view.phase === PHASE.SCORING) {
@@ -714,7 +752,7 @@ function renderGame(view) {
       <section class="self-area" aria-label="你的手牌和行动">
         <div class="self-head">
           <div class="self-name-group">
-            <span class="mini-avatar" aria-hidden="true">${esc(initialOf(you?.name ?? ''))}</span>
+            <span class="mini-avatar" aria-hidden="true">${esc(avatarOf(you))}</span>
             <span class="self-name">${esc(you?.name ?? '')}</span>
             ${youTags.join('')}
           </div>
@@ -1040,6 +1078,7 @@ function renderRoundDialogContent(view) {
       const tags = [];
       if (isYou) tags.push('你');
       if (player?.isHost) tags.push('房主');
+      if (player?.isAi) tags.push('机器人');
       if (score.playerId === round.caboCallerId) tags.push('叫牌者');
       if (score.playerId === round.kamikazePlayerId) tags.push('神风');
       const cards = score.handValues
@@ -1057,7 +1096,7 @@ function renderRoundDialogContent(view) {
       return `
         <div class="round-row ${isYou ? 'is-you' : ''} ${isWinner ? 'is-winner' : ''}">
           <div class="round-player">
-            <span class="mini-avatar" aria-hidden="true">${esc(initialOf(score.name))}</span>
+            <span class="mini-avatar" aria-hidden="true">${esc(avatarOf(player ?? { name: score.name }))}</span>
             <span class="round-player-name">${esc(score.name)}<small>${esc(tags.join(' · '))}</small></span>
           </div>
           <div class="round-cards" aria-label="${esc(score.name)} 的摊牌">${cards}</div>
@@ -1128,7 +1167,7 @@ function renderLandingState() {
   dom.codeGroup.hidden = state.tab !== 'join';
   dom.entryHint.textContent =
     state.tab === 'create'
-      ? '创建后你会拿到一个 6 位房间码。把邀请链接发给朋友，2–4 人就能开局。'
+      ? '创建后会拿到一个 6 位房间码。可以邀请朋友，也可以直接添加机器人陪练。'
       : '输入房主分享的 6 位房间码，加入同一张牌桌。';
   dom.entryError.textContent = state.entryError;
   dom.entryError.hidden = !state.entryError;
@@ -1684,6 +1723,10 @@ function handleAction(action, target) {
       state.logOpen = false;
       renderLogLayer();
       break;
+    case 'toggle-log':
+      state.logOpen = !state.logOpen;
+      renderLogLayer();
+      break;
     case 'copy-code':
       if (state.code) copyText(state.code, '房间号已复制。');
       break;
@@ -1692,6 +1735,9 @@ function handleAction(action, target) {
       break;
     case 'start-game':
       state.controller?.startGame();
+      break;
+    case 'add-bot':
+      state.controller?.addBot();
       break;
     case 'remove-player':
       state.controller?.removeGuest(target.dataset.playerId);

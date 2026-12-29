@@ -11,4 +11,6 @@ export const HOST_OFFLINE_AFTER_MS = 12_000;
 export const GUEST_OFFLINE_AFTER_MS = 12_000;
 export const LOBBY_REMOVE_AFTER_MS = 25_000;
 export const AUTOPLAY_GRACE_MS = 8_000;
+export const AI_THINK_MS = 650;
+export const AI_ROUND_READY_MS = 500;
 export const ROOM_CODE_LENGTH = 6;

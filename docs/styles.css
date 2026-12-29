@@ -1089,6 +1089,12 @@ a {
   opacity: 0.58;
 }
 
+.seat.is-bot {
+  background:
+    linear-gradient(120deg, rgba(121, 213, 220, 0.2), transparent 58%),
+    #fffdf7;
+}
+
 .seat-avatar {
   display: grid;
   width: 46px;
@@ -1117,6 +1123,13 @@ a {
 
 .seat:nth-child(4n) .seat-avatar {
   background: #ffa893;
+}
+
+.seat.is-bot .seat-avatar {
+  border-style: solid;
+  background: var(--sky);
+  color: var(--ink);
+  transform: rotate(3deg);
 }
 
 .seat.is-empty .seat-avatar {
@@ -1175,6 +1188,11 @@ a {
   color: #fff;
 }
 
+.seat-tag.is-bot {
+  background: #d8f0f2;
+  color: #1f5c65;
+}
+
 .seat-remove {
   position: absolute;
   top: 9px;
@@ -1217,9 +1235,31 @@ a {
 }
 
 .lobby-start {
-  min-width: 200px;
+  min-width: 210px;
   min-height: 52px;
   font-size: 15px;
+}
+
+.lobby-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+}
+
+.lobby-add-bot {
+  min-height: 46px;
+  border-color: rgba(14, 45, 42, 0.28);
+  padding: 10px 18px;
+  background: #fffdf7;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.lobby-add-bot:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: #eef5da;
 }
 
 .lobby-waiting {
@@ -1488,6 +1528,15 @@ a {
 
 .opponent:nth-child(3) .mini-avatar {
   background: var(--gold);
+}
+
+.opponent.is-bot .mini-avatar {
+  background: var(--sky);
+  color: var(--ink);
+}
+
+.opponent.is-bot.is-turn .mini-avatar {
+  animation: botPulse 1.4s ease-in-out infinite;
 }
 
 .opponent-name {
@@ -3323,6 +3372,18 @@ dialog.modal[open] {
   }
 }
 
+@keyframes botPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(121, 213, 220, 0);
+    transform: rotate(-2deg) scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(121, 213, 220, 0.18);
+    transform: rotate(2deg) scale(1.06);
+  }
+}
+
 @keyframes pileGlow {
   0%,
   100% {
@@ -3683,7 +3744,13 @@ dialog.modal[open] {
     flex-direction: column;
   }
 
-  .lobby-start {
+  .lobby-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .lobby-start,
+  .lobby-add-bot {
     width: 100%;
   }
 

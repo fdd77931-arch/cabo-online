@@ -1,5 +1,8 @@
 import { PEEK_MS, buildView, cleanName } from './engine.js';
+import { chooseBotAction, fallbackBotAction, pickBotName } from './ai.js';
 import {
+  AI_ROUND_READY_MS,
+  AI_THINK_MS,
   AUTOPLAY_GRACE_MS,
   GUEST_OFFLINE_AFTER_MS,
   HEARTBEAT_MS,
@@ -27,6 +30,7 @@ export class HostController {
     this.stopped = false;
     this.status = 'idle';
     this.lastPresenceAt = 0;
+    this.aiNextAt = 0;
     this.tickTimer = null;
     this.heartbeatTimer = null;
   }
@@ -175,6 +179,21 @@ export class HostController {
     return result;
   }
 
+  addBot() {
+    if (this.engine.phase !== 'lobby') {
+      const result = { ok: false, error: '对局开始后不能再添加机器人' };
+      this.callbacks.onNotice?.(result.error);
+      return result;
+    }
+    const result = this.engine.addPlayer(pickBotName(this.engine.players), { isAi: true });
+    if (!result.ok) {
+      this.callbacks.onNotice?.(result.error || '现在不能添加机器人');
+      return result;
+    }
+    this.broadcast();
+    return result;
+  }
+
   rematch() {
     const result = this.engine.rematch();
     if (!result.ok) {
@@ -186,6 +205,16 @@ export class HostController {
   }
 
   removeGuest(playerId) {
+    const player = this.engine.getPlayer(playerId);
+    if (player?.isAi) {
+      const result = this.engine.removePlayer(playerId);
+      if (!result.ok) {
+        this.callbacks.onNotice?.(result.error || '现在不能移除机器人');
+        return result;
+      }
+      this.broadcast();
+      return result;
+    }
     const entry = [...this.peers.values()].find((peer) => peer.playerId === playerId);
     if (!entry) return { ok: false, error: '找不到这名访客' };
     const result = this.engine.removePlayer(playerId);
@@ -213,6 +242,9 @@ export class HostController {
 
   broadcast() {
     if (this.stopped) return;
+    if (this.engine.phase !== 'playing' || !this.engine.currentPlayer?.isAi) {
+      this.aiNextAt = 0;
+    }
     this.revision += 1;
     const rev = this.revision;
     const hostView = buildView(this.engine, this.hostPlayerId, { revision: rev });
@@ -283,6 +315,17 @@ export class HostController {
     }
 
     if (this.engine.phase === 'scoring') {
+      if (now - this.engine.turnChangedAt >= AI_ROUND_READY_MS) {
+        for (const player of this.engine.players) {
+          if (
+            player.isAi &&
+            !this.engine.readyForNext.has(player.id) &&
+            this.engine.action(player.id, { type: 'next-ready' }).ok
+          ) {
+            changed = true;
+          }
+        }
+      }
       for (const peer of this.peers.values()) {
         if (
           !peer.connected &&
@@ -317,6 +360,23 @@ export class HostController {
           action = { type: 'draw' };
         }
         if (action && this.engine.action(current.id, action).ok) changed = true;
+      }
+      if (current?.isAi) {
+        if (this.aiNextAt === 0) this.aiNextAt = now + AI_THINK_MS;
+        if (now >= this.aiNextAt) {
+          let action = chooseBotAction(this.engine, current);
+          let result = action
+            ? this.engine.action(current.id, action)
+            : { ok: false };
+          if (!result.ok) {
+            const fallback = fallbackBotAction(this.engine, current);
+            if (fallback) result = this.engine.action(current.id, fallback);
+          }
+          if (result.ok) changed = true;
+          this.aiNextAt = result.ok ? now + AI_THINK_MS : now + 2_500;
+        }
+      } else {
+        this.aiNextAt = 0;
       }
     }
 

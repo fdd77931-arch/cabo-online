@@ -183,7 +183,7 @@ export class CaboEngine {
 
   setConnected(playerId, connected) {
     const player = this.getPlayer(playerId);
-    if (!player || player.isHost) return false;
+    if (!player || player.isHost || player.isAi) return false;
     if (player.connected === connected) return false;
     player.connected = connected;
     this._log(
@@ -194,7 +194,7 @@ export class CaboEngine {
     return true;
   }
 
-  addPlayer(rawName, { isHost = false, clientId = null } = {}) {
+  addPlayer(rawName, { isHost = false, isAi = false, clientId = null } = {}) {
     if (this.phase !== PHASE.LOBBY) return fail('对局已经开始，暂时不能加入');
     if (this.players.length >= MAX_PLAYERS) return fail('房间已满（最多 4 人）');
     const name = cleanName(rawName);
@@ -205,16 +205,18 @@ export class CaboEngine {
       name,
       seat: this.players.length,
       isHost,
+      isAi,
       clientId,
       hand: [],
       known: [],
       totalScore: 0,
       resetUsed: false,
       connected: true,
+      aiMemory: {},
     };
     this.players.push(player);
     this.revision += 1;
-    this._log(`${name} 加入了房间`, 'system');
+    this._log(isAi ? `机器人 ${name} 入座了` : `${name} 加入了房间`, 'system');
     return { ok: true, player };
   }
 
@@ -281,6 +283,7 @@ export class CaboEngine {
     for (const p of this.players) {
       p.hand = [];
       p.known = [];
+      p.aiMemory = {};
       for (let i = 0; i < 4; i += 1) {
         p.hand.push(this.deck.pop());
         p.known.push(false);
@@ -288,6 +291,8 @@ export class CaboEngine {
       // Everyone remembers their two outer cards at the start of a round.
       p.known[0] = true;
       p.known[3] = true;
+      // Bots "look" instantly and never hold up the human peek screen.
+      if (p.isAi) this.readyForTurn.add(p.id);
     }
     this.currentIndex = this.nextStarterSeat % this.players.length;
     this.nextStarterSeat = (this.nextStarterSeat + 1) % this.players.length;
@@ -495,6 +500,7 @@ export class CaboEngine {
     const oldCard = player.hand[position];
     player.hand[position] = this.pending;
     player.known[position] = true;
+    this._forgetPosition(player.id, position);
     this.discard.push(oldCard);
     this.pending = null;
     this._log(`${player.name} 把新牌放进了第 ${position + 1} 个位置`, 'action');
@@ -531,6 +537,7 @@ export class CaboEngine {
         discardedCards.push(player.hand[position]);
         player.hand[position] = null;
         player.known[position] = false;
+        this._forgetPosition(player.id, position);
       }
       this.discard.push(...discardedCards);
       const firstPosition = Math.min(...positions);
@@ -646,6 +653,11 @@ export class CaboEngine {
         targetPosition,
       });
     } else if (skill === 'spy') {
+      if (player.isAi) {
+        player.aiMemory ||= {};
+        player.aiMemory[target.id] ||= {};
+        player.aiMemory[target.id][targetPosition] = target.hand[targetPosition].value;
+      }
       this.reveals[player.id] = {
         kind: 'spy',
         targetPlayerId: target.id,
@@ -687,6 +699,8 @@ export class CaboEngine {
     target.hand[targetPosition] = ownCard;
     player.known[ownPosition] = false;
     target.known[targetPosition] = false;
+    this._forgetPosition(player.id, ownPosition);
+    this._forgetPosition(target.id, targetPosition);
   }
 
   _advanceTurn() {
@@ -719,6 +733,18 @@ export class CaboEngine {
   }
 
   // ── Private helpers ───────────────────────────────────────────────────
+
+  /**
+   * A hidden card changed at a position, so every bot's memory of that
+   * position is stale. Third-party bots must not inherit the owner's memory.
+   */
+  _forgetPosition(playerId, position) {
+    for (const player of this.players) {
+      if (!player.isAi || !player.aiMemory) continue;
+      const remembered = player.aiMemory[playerId];
+      if (remembered) delete remembered[position];
+    }
+  }
 
   _log(text, tone = 'info') {
     this.logSeq += 1;
@@ -833,6 +859,7 @@ export function buildView(engine, viewerId, extra = {}) {
         name: p.name,
         seat: p.seat,
         isHost: p.isHost,
+        isAi: p.isAi,
         connected: p.connected,
         totalScore: p.totalScore,
         cards,
