@@ -174,6 +174,7 @@ test('host admits guests up to four seats and rejects a fifth', async () => {
   assert.equal(extra.getView(), null);
 
   for (const entry of guests) entry.guest.leave();
+  extra.guest.leave();
   host.dispose();
   await flush(4);
 });
