@@ -22,6 +22,7 @@ export const SKILL_LABELS = Object.freeze({
 export const MAX_PLAYERS = 4;
 export const MIN_PLAYERS = 2;
 export const PEEK_MS = 12_000;
+export const TURN_TIME_MS = 60_000;
 export const SPY_REVEAL_MS = 6_000;
 export const PEEK_REVEAL_MS = 4_500;
 
@@ -438,6 +439,7 @@ export class CaboEngine {
     if (this._ensureDeck()) return ok();
     const card = this.deck.pop();
     this.pending = { ...card, fromDiscard: false };
+    this.turnChangedAt = this.clock();
     this._log(`${player.name} 从牌堆摸了一张牌`, 'action');
     this._event({ kind: 'draw', actorId: player.id });
     this.revision += 1;
@@ -449,6 +451,7 @@ export class CaboEngine {
     if (this.discard.length === 0) return fail('弃牌堆现在还是空的');
     const card = this.discard.pop();
     this.pending = { ...card, fromDiscard: true };
+    this.turnChangedAt = this.clock();
     this._log(`${player.name} 拿走了弃牌堆顶的 ${card.value} 点牌`, 'action');
     this._event({ kind: 'take-discard', actorId: player.id, value: card.value });
     this.revision += 1;
@@ -752,6 +755,12 @@ export class CaboEngine {
     if (this.log.length > 60) this.log.shift();
   }
 
+  /** Public helper for host-side announcements such as shot-clock expiry. */
+  note(text, tone = 'system') {
+    this._log(text, tone);
+    this.revision += 1;
+  }
+
   _event(event) {
     this.eventSeq += 1;
     this.event = { ...event, seq: this.eventSeq, at: this.clock() };
@@ -814,8 +823,11 @@ export function buildView(engine, viewerId, extra = {}) {
     roundNumber: engine.roundNumber,
     serverNow,
     currentPlayerId: current ? current.id : null,
-    turnChangedAt: engine.turnChangedAt,
-    turnEndsAt: engine.turnChangedAt + 75_000,
+    turnDurationMs: TURN_TIME_MS,
+    turnRemainingMs:
+      engine.phase === PHASE.PLAYING
+        ? Math.max(0, TURN_TIME_MS - (serverNow - engine.turnChangedAt))
+        : 0,
     peekStartedAt: engine.peekStartedAt,
     peekDuration: PEEK_MS,
     peekRemainingMs:

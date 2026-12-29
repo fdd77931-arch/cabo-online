@@ -94,6 +94,12 @@ try {
   await host.locator('[data-action="start-game"]').click();
   await readyAfterPeek();
   console.log('✓ 两人都完成开局看牌');
+  assert.equal(await host.locator('[data-turn-clock]').count(), 1);
+  const initialClock = Number(await host.locator('[data-turn-seconds]').innerText());
+  assert.ok(initialClock > 0 && initialClock <= 60, '60-second turn clock is visible');
+  assert.equal(await host.locator('.slot-memory.is-private').count(), 2);
+  assert.match(await host.locator('.slot-memory.is-private').first().innerText(), /仅你可见/);
+  console.log('✓ 开局显示 60 秒倒计时，记住的外侧两张牌标有「仅你可见」');
 
   // Deterministic table for the spy → CABO → scoring path.
   await host.evaluate(() => {
@@ -192,11 +198,12 @@ try {
   await guest.waitForTimeout(250);
   await guest.locator('[data-action="draw"]').click();
   await guest.waitForSelector('.pending-summary');
-  await guest.locator('[data-action="mode-match"]').click();
   await guest.locator('[data-pick="own"][data-index="0"]').click();
   await guest.locator('[data-pick="own"][data-index="1"]').click();
   assert.match(await guest.locator('.match-count').innerText(), /2/);
-  await guest.locator('[data-action="match-confirm"]').click();
+  assert.match(await guest.locator('[data-action="apply-selection"]').innerText(), /替换选中的 2 张/);
+  await guest.locator('[data-action="apply-selection"]').click();
+  await guest.waitForSelector('.flight-card', { timeout: 3_000 });
   await wait(
     host,
     () => {
@@ -214,6 +221,28 @@ try {
     [7, null, 4, 5],
   );
   console.log('✓ 配对成功：保留摸到的 7，弃掉两张 3，手牌缩为 3 张');
+
+  // Round 2, host's turn: single-card selection replaces it directly.
+  await host.waitForSelector('[data-action="draw"]', { timeout: 20_000 });
+  await host.evaluate(() => {
+    const { engine, controller } = window.__CABO_DEBUG__.state;
+    engine.deck.push({ id: 'swap-card', value: 2 });
+    controller.broadcast();
+  });
+  await host.waitForTimeout(200);
+  await host.locator('[data-action="draw"]').click();
+  await host.waitForSelector('.pending-summary');
+  await host.locator('[data-pick="own"][data-index="0"]').click();
+  assert.match(await host.locator('[data-action="apply-selection"]').innerText(), /换掉第 1 张/);
+  await host.locator('[data-action="apply-selection"]').click();
+  await host.waitForSelector('.flight-card', { timeout: 3_000 });
+  await wait(
+    host,
+    () => window.__CABO_DEBUG__.state.engine.players[0].hand[0]?.value === 2,
+    null,
+    '房主引擎确认单张换牌成功',
+  );
+  console.log('✓ 单张换牌：直接点手牌选中，再按上下文按钮换掉，并有飞行动画');
 
   assert.deepEqual(problems, [], `浏览器控制台出现错误：\n${problems.join('\n')}`);
   console.log('E2E 全部通过。');

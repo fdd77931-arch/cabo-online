@@ -158,6 +158,7 @@
 
       <div id="peekLayer" class="peek-layer" aria-live="polite"></div>
       <div id="revealLayer" class="reveal-layer" aria-live="polite"></div>
+      <div id="flightLayer" class="flight-layer" aria-hidden="true"></div>
       <div id="logLayer" class="overlay-host"></div>
       <div id="bannerLayer" class="banner-layer" aria-live="polite"></div>
       <div id="toastLayer" class="toast-layer" aria-live="assertive"></div>
@@ -184,7 +185,7 @@
           <div class="rules-content">
             <section class="rule-intro">
               <p class="rule-lead">目标只有一个：<strong>让自己的手牌点数尽可能低。</strong></p>
-              <p>每人 4 张牌，只能看到最左和最右两张。轮到你时摸一张牌，再决定换牌、配对或弃掉。有人叫 CABO 后，其他人各再行动一回合，然后摊牌计分。累计超过 100 分，分数最低的人获胜。</p>
+              <p>每人 4 张牌，只能看到最左和最右两张。轮到你时摸一张牌，再决定换牌或弃掉。有人叫 CABO 后，其他人各再行动一回合，然后摊牌计分。累计超过 100 分，分数最低的人获胜。</p>
               <p>找不到人也没关系：房主可以在大厅点「添加机器人」补足 2–4 席。机器人不会偷看暗牌。</p>
             </section>
             <div class="rule-grid">
@@ -194,7 +195,7 @@
               </section>
               <section>
                 <h3><span>02</span> 摸牌，然后选择</h3>
-                <p><b>换牌：</b>用摸到的牌替换任意一张手牌，旧牌进弃牌堆。<br /><b>配对：</b>选 2 张以上同点数手牌；成功会弃掉这些牌并把手上的新牌放回其中一个空位。失败会盲抽一张惩罚牌，手牌反而变多。</p>
+                <p><b>换牌：</b>摸牌后直接点自己的手牌：选 1 张，就把它换成刚摸到的牌，旧牌进弃牌堆。<br /><b>多张一起换（同点数）：</b>选 2 张以上点数相同的手牌，就能用刚摸到的牌把这组牌一次换掉，手牌变少；如果点数不同，会换牌失败并盲抽一张惩罚牌，手牌反而变多。</p>
               </section>
               <section>
                 <h3><span>03</span> 特殊技能牌</h3>
@@ -203,7 +204,7 @@
                   <div><span class="value-chip">9 · 10</span><b>侦察</b><small>看对手一张牌 6 秒</small></div>
                   <div><span class="value-chip">11 · 12</span><b>盲换</b><small>与对手盲换一张牌</small></div>
                 </div>
-                <p class="rule-note">技能牌只有从牌堆摸到才能发动；从弃牌堆拿的牌只能换牌或配对。</p>
+                <p class="rule-note">技能牌只有从牌堆摸到才能发动；从弃牌堆拿的牌只能换牌（单张或多张同点数）。</p>
               </section>
               <section>
                 <h3><span>04</span> 叫 CABO 与计分</h3>
@@ -212,6 +213,7 @@
                 <p><b>100 分重置：</b>总分恰好 100 会变成 50，每人限一次。超过 100 分游戏结束，最低分获胜。</p>
               </section>
             </div>
+            <p class="rule-note" style="margin-top: 18px">你记住的手牌下方会有小眼睛和“仅你可见”标识，那表示对手看到的仍然是牌背。每次需要做决定限时 60 秒；超时会自动摸一张牌，或按安全方式处理当前摸到的牌。</p>
             <footer class="rule-foot">
               <span>牌库：0 × 2、13 × 2、1–12 各 × 4，共 52 张</span>
               <button class="button button-dark" type="button" data-close-dialog="rulesDialog">记住了，开玩</button>

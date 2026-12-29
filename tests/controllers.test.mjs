@@ -299,6 +299,35 @@ test('peek timeout starts the game once heartbeats keep the guest marked online'
   await flush(4);
 });
 
+test('an idle human gets a 60-second clock and is auto-played at expiry', async () => {
+  const clock = { now: 6_000 };
+  const { host, engine } = await makeHost(clock);
+  const added = host.addBot();
+  assert.equal(added.ok, true);
+  host.startGame();
+  host.hostAction({ type: 'peek-ready' });
+  assert.equal(engine.phase, PHASE.PLAYING);
+  assert.equal(engine.currentPlayer.id, engine.players.find((p) => p.isHost).id);
+
+  clock.now += 59_000;
+  host.tick();
+  assert.equal(engine.pending, null, '59 seconds is not yet the deadline');
+
+  clock.now += 2_000;
+  host.tick();
+  assert.ok(engine.pending, 'expired clock auto-draws');
+  assert.match(engine.log.at(-1).text, /操作超过 60 秒/);
+  assert.equal(engine.currentPlayer.id, engine.players.find((p) => p.isHost).id);
+
+  clock.now += 60_000;
+  host.tick();
+  assert.equal(engine.pending, null, 'expired decision auto-discards the drawn card');
+  assert.equal(engine.currentPlayer.isAi, true);
+  assert.match(engine.log.at(-1).text, /操作超过 60 秒/);
+  host.dispose();
+  await flush(4);
+});
+
 test('host actions during scoring fan out and rematch resets the table', async () => {
   const clock = { now: 5_000 };
   const { host, engine, bus } = await makeHost(clock);

@@ -21,6 +21,7 @@ const dom = {
   room: $('room'),
   peekLayer: $('peekLayer'),
   revealLayer: $('revealLayer'),
+  flightLayer: $('flightLayer'),
   logLayer: $('logLayer'),
   bannerLayer: $('bannerLayer'),
   toastLayer: $('toastLayer'),
@@ -77,7 +78,7 @@ const state = {
   joining: false,
   mode: null,
   interactionSig: '',
-  matchSelection: new Set(),
+  handSelection: new Set(),
   blindSwapOwn: null,
   blindSwapTarget: null,
   reveal: null,
@@ -88,6 +89,10 @@ const state = {
   logOpen: false,
   connectionVisible: false,
   connectionSig: '',
+  turnDeadline: 0,
+  turnDurationMs: 60_000,
+  turnName: '',
+  turnIsMine: false,
 };
 
 const timers = {
@@ -155,6 +160,8 @@ function cardFront(value) {
 }
 
 const CARD_BACK = './assets/cards/card_back.webp';
+const EYE_SVG =
+  '<svg class="eye-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.7-7 10-7 10 7 10 7-3.7 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
 
 function cardImage(value, faceUp) {
   return faceUp ? cardFront(value) : CARD_BACK;
@@ -187,10 +194,11 @@ function renderCard({
     ribbon ? `<span class="card-ribbon">${esc(ribbon)}</span>` : '',
     unknown ? '<span class="card-unknown-mark" aria-hidden="true">?</span>' : '',
   ].join('');
+  const slotAttr = ownerId ? ` data-slot="${esc(ownerId)}:${index}"` : '';
   if (interactive) {
-    return `<button type="button" class="${classes.join(' ')}" data-pick="${kind}" data-owner="${esc(ownerId)}" data-index="${index}" aria-label="${esc(label)}" aria-pressed="${selected ? 'true' : 'false'}">${inner}</button>`;
+    return `<button type="button" class="${classes.join(' ')}"${slotAttr} data-pick="${kind}" data-owner="${esc(ownerId)}" data-index="${index}" aria-label="${esc(label)}" aria-pressed="${selected ? 'true' : 'false'}">${inner}</button>`;
   }
-  return `<div class="${classes.join(' ')}" role="img" aria-label="${esc(label)}">${inner}</div>`;
+  return `<div class="${classes.join(' ')}"${slotAttr} role="img" aria-label="${esc(label)}">${inner}</div>`;
 }
 
 function relayInfo() {
@@ -416,12 +424,294 @@ function activeRevealFor(view, playerId, position) {
   return null;
 }
 
+function rectOf(element) {
+  if (!element) return null;
+  const rect = element.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) return null;
+  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+}
+
+function oldRect(selector) {
+  return rectOf(document.querySelector(selector));
+}
+
+function slotSelector(playerId, index) {
+  return `[data-slot="${playerId}:${index}"]`;
+}
+
+function oldPendingRect() {
+  return oldRect('.pending-summary .card');
+}
+
+function oldActorAnchorRect(actorId, viewerId) {
+  if (actorId === viewerId) {
+    return (
+      oldPendingRect() ||
+      oldRect(`.hand .card${slotSelector(actorId, 0)}`) ||
+      oldRect('.self-area')
+    );
+  }
+  return (
+    oldRect(`.opponent[data-player-id="${actorId}"] .opponent-hand .card`) ||
+    oldRect(`.opponent[data-player-id="${actorId}"]`)
+  );
+}
+
+function eventCardValue(view, playerId, index) {
+  if (!view) return null;
+  const player = view.players.find((entry) => entry.id === playerId);
+  const card = player?.cards?.[index];
+  return card && card.known && card.value !== undefined ? card.value : null;
+}
+
+function actorPendingDestination(actorId, viewerId) {
+  return actorId === viewerId
+    ? '.pending-summary .card'
+    : `.opponent[data-player-id="${actorId}"] .opponent-hand .card`;
+}
+
+/**
+ * Build a privacy-safe flight plan from the viewer's old DOM and the incoming
+ * view. Unknown cards always travel face-down; only public discards and the
+ * viewer's own private knowledge may fly face-up.
+ */
+function buildFlightPlan(event, oldView, newView) {
+  if (!event || !oldView || newView.phase !== PHASE.PLAYING) return null;
+  const viewerId = oldView.viewerId;
+  const actorId = event.actorId;
+  const flights = [];
+  const deck = () => oldRect('.pile[data-pile-anchor="deck"] .pile-card-wrap');
+  const discard = '.pile[data-pile-anchor="discard"] .pile-card-wrap';
+  const add = (from, to, value, label, options = {}) => {
+    if (!from || !to) return;
+    flights.push({
+      from,
+      to,
+      value: value === undefined ? null : value,
+      label: label || '',
+      delay: options.delay || 0,
+      duration: options.duration || 560,
+      arc: options.arc ?? -1,
+      hideTarget: Boolean(options.hideTarget),
+    });
+  };
+  const actorIsViewer = actorId === viewerId;
+  const pendingValue = actorIsViewer ? oldView.pending?.value ?? null : null;
+
+  if (event.kind === 'draw') {
+    const to = actorPendingDestination(actorId, viewerId);
+    add(deck(), to, actorIsViewer ? newView.pending?.value ?? null : null, '摸牌', {
+      hideTarget: actorIsViewer,
+      arc: -1,
+    });
+  } else if (event.kind === 'take-discard') {
+    const to = actorPendingDestination(actorId, viewerId);
+    add(oldRect('.pile[data-pile-anchor="discard"] .pile-card-wrap'), to, event.value, '拿到', {
+      hideTarget: actorIsViewer,
+      arc: -1,
+    });
+  } else if (event.kind === 'discard') {
+    const from = actorIsViewer ? oldPendingRect() : oldActorAnchorRect(actorId, viewerId);
+    add(from, discard, newView.discardTop ?? event.value, '弃掉', {
+      hideTarget: true,
+      arc: -1,
+    });
+  } else if (event.kind === 'swap') {
+    const oldValue = newView.discardTop ?? eventCardValue(oldView, actorId, event.position);
+    const from = actorIsViewer ? oldPendingRect() : oldActorAnchorRect(actorId, viewerId);
+    add(oldRect(slotSelector(actorId, event.position)), discard, oldValue, '旧牌弃掉', {
+      duration: 520,
+      hideTarget: true,
+      arc: -1,
+    });
+    add(from, slotSelector(actorId, event.position), pendingValue, `换入 · 第 ${event.position + 1} 张`, {
+      delay: 170,
+      duration: 600,
+      hideTarget: true,
+      arc: 1,
+    });
+  } else if (event.kind === 'match') {
+    if (event.success) {
+      const positions = event.positions || [];
+      positions.forEach((position, index) => {
+        add(
+          oldRect(slotSelector(actorId, position)),
+          discard,
+          eventCardValue(oldView, actorId, position),
+          '换掉的牌',
+          {
+            delay: index * 70,
+            duration: 520,
+            hideTarget: true,
+            arc: -1,
+          },
+        );
+      });
+      if (positions.length) {
+        const firstPosition = Math.min(...positions);
+        const from = actorIsViewer ? oldPendingRect() : deck();
+        add(
+          from,
+          slotSelector(actorId, firstPosition),
+          pendingValue,
+          `换入 · 第 ${firstPosition + 1} 张`,
+          {
+            delay: positions.length * 80 + 120,
+            duration: 600,
+            hideTarget: true,
+            arc: 1,
+          },
+        );
+      }
+    } else {
+      const from = actorIsViewer ? oldPendingRect() : oldActorAnchorRect(actorId, viewerId);
+      add(from, discard, newView.discardTop ?? pendingValue, '弃掉', {
+        duration: 520,
+        hideTarget: true,
+        arc: -1,
+      });
+      if (event.penaltyPosition !== null && event.penaltyPosition !== undefined) {
+        add(deck(), slotSelector(actorId, event.penaltyPosition), null, '惩罚牌', {
+          delay: 180,
+          duration: 580,
+          hideTarget: true,
+          arc: 1,
+        });
+      }
+    }
+  } else if (event.kind === 'skill' && event.skill === 'swap') {
+    add(
+      oldRect(slotSelector(actorId, event.myPosition)),
+      slotSelector(event.targetPlayerId, event.targetPosition),
+      null,
+      '盲换',
+      { duration: 660, hideTarget: true, arc: -1 },
+    );
+    add(
+      oldRect(slotSelector(event.targetPlayerId, event.targetPosition)),
+      slotSelector(actorId, event.myPosition),
+      null,
+      '盲换',
+      { duration: 660, hideTarget: true, arc: 1 },
+    );
+  }
+
+  return flights.length ? { flights } : null;
+}
+
+function runFlightPlan(plan) {
+  if (!plan?.flights?.length || !dom.flightLayer) return;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  if (Array.isArray(dom.flightLayer._restoreTargets)) {
+    for (const restore of dom.flightLayer._restoreTargets) restore();
+  }
+  dom.flightLayer.replaceChildren();
+  const hiddenTargets = new Map();
+  for (const flight of plan.flights) {
+    const destination = document.querySelector(flight.to);
+    const target = rectOf(destination);
+    const source = flight.from;
+    if (!destination || !target || !source) continue;
+
+    const ghostLeft = source.left + (source.width - target.width) / 2;
+    const ghostTop = source.top + (source.height - target.height) / 2;
+    const ghost = document.createElement('div');
+    ghost.className = 'flight-card';
+    ghost.style.left = `${ghostLeft}px`;
+    ghost.style.top = `${ghostTop}px`;
+    ghost.style.width = `${target.width}px`;
+    ghost.style.height = `${target.height}px`;
+    const image = document.createElement('img');
+    image.src =
+      flight.value === null || flight.value === undefined
+        ? CARD_BACK
+        : cardFront(flight.value);
+    image.alt = '';
+    image.draggable = false;
+    ghost.append(image);
+    if (flight.label) {
+      const label = document.createElement('span');
+      label.className = 'flight-label';
+      label.textContent = flight.label;
+      ghost.append(label);
+    }
+    dom.flightLayer.append(ghost);
+
+    const dx = target.left - ghostLeft;
+    const dy = target.top - ghostTop;
+    const distance = Math.hypot(dx, dy);
+    const midX = dx * 0.5;
+    const midY = dy * 0.5 + flight.arc * Math.min(92, 26 + distance * 0.1);
+    const frames = [
+      { transform: 'translate(0, 0) scale(0.94) rotate(0deg)', opacity: 1 },
+      {
+        transform: `translate(${midX}px, ${midY}px) scale(1.04) rotate(${flight.arc * 2}deg)`,
+        opacity: 1,
+        offset: 0.55,
+      },
+      {
+        transform: `translate(${dx}px, ${dy}px) scale(1) rotate(0deg)`,
+        opacity: 0,
+      },
+    ];
+    const finishAt = flight.delay + flight.duration;
+    if (typeof ghost.animate === 'function') {
+      const animation = ghost.animate(frames, {
+        duration: flight.duration,
+        delay: flight.delay,
+        easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
+        fill: 'both',
+      });
+      animation.onfinish = () => ghost.remove();
+      animation.oncancel = () => ghost.remove();
+    } else {
+      setTimeout(() => ghost.remove(), finishAt);
+    }
+    if (flight.hideTarget) {
+      hiddenTargets.set(destination, Math.max(hiddenTargets.get(destination) || 0, finishAt));
+    }
+  }
+  const restoreFns = [];
+  for (const [target, finishAt] of hiddenTargets.entries()) {
+    const restore = () => {
+      target.style.opacity = '';
+      target.style.transition = '';
+    };
+    restoreFns.push(restore);
+    target.style.opacity = '0';
+    target.style.transition = 'opacity 140ms ease';
+    setTimeout(restore, Math.max(0, finishAt - 30));
+  }
+  dom.flightLayer._restoreTargets = restoreFns;
+}
+
+function handSelectionInfo(you, selection = state.handSelection) {
+  const positions = [...selection]
+    .filter((position) => you?.cards?.[position] && !you.cards[position].empty)
+    .sort((a, b) => a - b);
+  const knownValues = [
+    ...new Set(
+      positions
+        .filter((position) => you.cards[position].known && you.cards[position].value !== undefined)
+        .map((position) => you.cards[position].value),
+    ),
+  ];
+  return {
+    positions,
+    knownValues,
+    conflict: knownValues.length > 1,
+    allKnown:
+      positions.length > 0 && positions.every((position) => you.cards[position].known),
+  };
+}
+
 function canUseOwnCards(view, actor) {
   return (
     actor &&
     !state.awaitingAction &&
-    ['swap', 'match', 'peek', 'blind-swap'].includes(state.mode) &&
-    view.phase === PHASE.PLAYING
+    Boolean(view.pending) &&
+    view.phase === PHASE.PLAYING &&
+    (state.mode === null || state.mode === 'peek' || state.mode === 'blind-swap')
   );
 }
 
@@ -429,6 +719,7 @@ function canUseOpponentCards(view, actor) {
   return (
     actor &&
     !state.awaitingAction &&
+    Boolean(view.pending) &&
     ['spy', 'blind-swap'].includes(state.mode) &&
     view.phase === PHASE.PLAYING
   );
@@ -480,7 +771,7 @@ function renderOpponents(view, opponents, flashSet, actor) {
         })
         .join('');
       return `
-        <section class="opponent ${isTurn ? 'is-turn' : ''} ${player.isAi ? 'is-bot' : ''} ${player.connected ? '' : 'is-offline'} ${isCaller ? 'is-caller' : ''}" aria-label="${esc(player.name)} 的座位">
+        <section class="opponent ${isTurn ? 'is-turn' : ''} ${player.isAi ? 'is-bot' : ''} ${player.connected ? '' : 'is-offline'} ${isCaller ? 'is-caller' : ''}" data-player-id="${esc(player.id)}" aria-label="${esc(player.name)} 的座位">
           <div class="opponent-head">
             <span class="mini-avatar" aria-hidden="true">${esc(avatarOf(player))}</span>
             <span class="opponent-name">${esc(player.name)}</span>
@@ -510,8 +801,8 @@ function renderPiles(view, actor) {
     </span>
     <span class="pile-label">${deckLabel}</span>`;
   const deck = canDraw
-    ? `<button class="pile is-actionable" type="button" data-pile="deck" aria-label="从牌堆摸一张牌，剩余 ${view.deckCount} 张">${deckInner}</button>`
-    : `<div class="pile" aria-label="牌堆剩余 ${view.deckCount} 张">${deckInner}</div>`;
+    ? `<button class="pile is-actionable" type="button" data-pile="deck" data-pile-anchor="deck" aria-label="从牌堆摸一张牌，剩余 ${view.deckCount} 张">${deckInner}</button>`
+    : `<div class="pile" data-pile-anchor="deck" aria-label="牌堆剩余 ${view.deckCount} 张">${deckInner}</div>`;
 
   let discardInner;
   if (view.discardTop === null) {
@@ -527,8 +818,8 @@ function renderPiles(view, actor) {
       <span class="pile-label">${discardLabel}</span>`;
   }
   const discard = canTake
-    ? `<button class="pile is-actionable" type="button" data-pile="discard" aria-label="${esc(`拿走弃牌堆顶的 ${view.discardTop} 点牌`)}">${discardInner}</button>`
-    : `<div class="pile">${discardInner}</div>`;
+    ? `<button class="pile is-actionable" type="button" data-pile="discard" data-pile-anchor="discard" aria-label="${esc(`拿走弃牌堆顶的 ${view.discardTop} 点牌`)}">${discardInner}</button>`
+    : `<div class="pile" data-pile-anchor="discard">${discardInner}</div>`;
   return `<div class="piles" aria-label="牌堆和弃牌堆">${deck}${discard}</div>`;
 }
 
@@ -580,39 +871,22 @@ function actionTrayHtml(view, you, actor) {
 
   const skill = pending.skill;
   const skillMode = skill === 'peek' ? 'peek' : skill === 'spy' ? 'spy' : skill === 'swap' ? 'blind-swap' : null;
-  let modeButtons = '';
-  if (available.has('swap')) {
-    modeButtons += actionButton('mode-swap', '换牌', `is-small ${state.mode === 'swap' ? 'is-active' : ''}`);
-  }
-  if (available.has('match')) {
-    modeButtons += actionButton('mode-match', '配对', `is-small ${state.mode === 'match' ? 'is-active' : ''}`);
-  }
+  let trayButtons = '';
   if (available.has('skill') && skillMode) {
-    modeButtons += actionButton(
+    trayButtons += actionButton(
       `mode-${skillMode}`,
       `使用「${SKILL_LABELS[skill]}」`,
       `is-small ${state.mode === skillMode ? 'is-active' : ''}`,
     );
   }
   if (available.has('discard')) {
-    modeButtons += actionButton('discard-pending', '弃掉', 'is-small');
+    trayButtons += actionButton('discard-pending', '弃掉', 'is-small');
   }
 
-  let modePrompt = '';
+  let selectionPanel = '';
   if (state.mode) {
     let copy = '';
-    let confirm = '';
-    if (state.mode === 'swap') {
-      copy = '点一张<strong>你自己的手牌</strong>，把刚拿到的牌换进去。';
-    } else if (state.mode === 'match') {
-      copy = '点选两张或更多同点数的自己的手牌。<strong>失败会盲抽一张惩罚牌</strong>。';
-      confirm = actionButton(
-        'match-confirm',
-        `确认配对${state.matchSelection.size ? `（${state.matchSelection.size} 张）` : ''}`,
-        'is-primary is-small',
-        state.matchSelection.size < 2,
-      );
-    } else if (state.mode === 'peek') {
+    if (state.mode === 'peek') {
       copy = '点一张<strong>你自己的手牌</strong>，看一眼它的点数。只有你能看到。';
     } else if (state.mode === 'spy') {
       copy = '点一张<strong>对手的手牌</strong>，查看 6 秒。只有你能看到。';
@@ -627,12 +901,48 @@ function actionTrayHtml(view, you, actor) {
         copy = `已选 ${esc(targetName)} 的第 ${state.blindSwapTarget.index + 1} 张，再点<strong>你的一张牌</strong>。`;
       }
     }
-    modePrompt = `
-      <div class="mode-prompt">
+    selectionPanel = `
+      <div class="mode-prompt selection-prompt">
         <span>${copy}</span>
-        ${state.mode === 'match' ? `<span class="match-count">已选 ${state.matchSelection.size} 张</span>` : ''}
-        ${confirm}
-        ${actionButton('cancel-mode', '取消', 'is-small is-primary')}
+        ${actionButton('cancel-mode', '取消技能', 'is-small')}
+      </div>`;
+  } else {
+    const info = handSelectionInfo(you, state.handSelection);
+    const count = info.positions.length;
+    let copy = '';
+    if (count === 0) {
+      copy = '直接点自己的手牌：选 <strong>1 张</strong>换掉，或选<strong>多张同点数</strong>的牌一起换掉。';
+    } else if (count === 1) {
+      copy = `已选第 ${info.positions[0] + 1} 张。点「换掉这张」把它与刚拿到的牌交换，旧牌进入弃牌堆。`;
+    } else if (info.conflict) {
+      copy = `已选 ${count} 张，但已知点数不一致（${info.knownValues.join('、')}），不能一起换掉。请取消其中一张。`;
+    } else if (info.allKnown) {
+      copy = `已选 ${count} 张同点数牌，确认后用刚拿到的牌替换它们。`;
+    } else {
+      copy = `已选 ${count} 张，其中包括尚未记住的牌；若点数不同，会换牌失败并盲抽一张惩罚牌。`;
+    }
+    let apply = '';
+    if (count === 1) {
+      apply = actionButton(
+        'apply-selection',
+        `换掉第 ${info.positions[0] + 1} 张`,
+        'is-primary is-small',
+      );
+    } else if (count >= 2) {
+      apply = actionButton(
+        'apply-selection',
+        info.conflict ? '所选点数不一致' : `替换选中的 ${count} 张`,
+        'is-primary is-small',
+        info.conflict,
+      );
+    }
+    const cancel = count > 0 ? actionButton('cancel-mode', '清空选择', 'is-small') : '';
+    selectionPanel = `
+      <div class="mode-prompt selection-prompt">
+        <span>${copy}</span>
+        ${count > 0 ? `<span class="match-count">已选 ${count} 张</span>` : ''}
+        ${apply}
+        ${cancel}
       </div>`;
   }
 
@@ -640,12 +950,56 @@ function actionTrayHtml(view, you, actor) {
     <div class="pending-summary">
       ${renderCard({ value: pending.value, faceUp: true, label: `你拿到了 ${pending.value} 点牌` })}
       <div>
-        <strong>你拿到了 ${pending.value} 点${skill ? ` · ${SKILL_LABELS[skill]}` : ''}</strong>
-        <small>${pending.fromDiscard ? '来自弃牌堆，只能换牌或配对。' : '选一个下一步，或者直接弃掉它。'}</small>
+        <div class="pending-title">
+          <strong>你拿到了 ${pending.value} 点${skill ? ` · ${SKILL_LABELS[skill]}` : ''}</strong>
+          <span class="private-chip">${EYE_SVG}<span>仅你可见</span></span>
+        </div>
+        <small>${pending.fromDiscard ? '来自弃牌堆：只能选牌换掉，单张或多张同点数都可以。' : '直接点手牌选择要换掉的牌；也可以使用技能或直接弃掉它。'}</small>
       </div>
     </div>
-    <div class="action-buttons">${modeButtons}</div>
-    ${modePrompt}`;
+    <div class="action-buttons">${trayButtons}</div>
+    ${state.mode || state.handSelection.size > 0 ? selectionPanel : ''}`;
+}
+
+function turnClockHtml(view, actor, current) {
+  if (view.phase !== PHASE.PLAYING) return '';
+  const duration = state.turnDurationMs || view.turnDurationMs || 60_000;
+  const remaining = state.turnDeadline
+    ? Math.max(0, state.turnDeadline - performance.now())
+    : Math.max(0, view.turnRemainingMs || 0);
+  const ratio = Math.min(1, Math.max(0, remaining / duration));
+  const seconds = Math.max(0, Math.ceil(remaining / 1000));
+  const urgent = remaining <= 10_000;
+  const who = actor ? '你的操作倒计时' : `${current?.name ?? '其他玩家'}的操作倒计时`;
+  return `<div class="turn-clock ${urgent ? 'is-urgent' : ''}" data-turn-clock role="timer" aria-label="${esc(who)}，剩余 ${seconds} 秒" title="每次操作限时 60 秒" style="--ratio:${ratio.toFixed(4)}"><span><b data-turn-seconds>${seconds}</b><small>s</small></span></div>`;
+}
+
+function syncTurnClock(view) {
+  const current = view.players.find((player) => player.id === view.currentPlayerId);
+  if (view.phase === PHASE.PLAYING) {
+    state.turnDurationMs = view.turnDurationMs || 60_000;
+    state.turnDeadline = performance.now() + Math.max(0, view.turnRemainingMs || 0);
+    state.turnName = current?.name || '玩家';
+    state.turnIsMine = view.currentPlayerId === view.viewerId;
+  } else {
+    state.turnDeadline = 0;
+  }
+}
+
+function updateTurnClock() {
+  const clockEl = document.querySelector('[data-turn-clock]');
+  if (!clockEl || !state.turnDeadline) return;
+  const remaining = Math.max(0, state.turnDeadline - performance.now());
+  const duration = state.turnDurationMs || 60_000;
+  clockEl.style.setProperty('--ratio', Math.min(1, Math.max(0, remaining / duration)).toFixed(4));
+  const seconds = Math.max(0, Math.ceil(remaining / 1000));
+  const numberEl = clockEl.querySelector('[data-turn-seconds]');
+  if (numberEl && numberEl.textContent !== String(seconds)) numberEl.textContent = String(seconds);
+  clockEl.classList.toggle('is-urgent', remaining <= 10_000);
+  clockEl.setAttribute(
+    'aria-label',
+    `${state.turnIsMine ? '你的操作倒计时' : `${state.turnName || '其他玩家'}的操作倒计时`}，剩余 ${seconds} 秒`,
+  );
 }
 
 function renderGame(view) {
@@ -664,7 +1018,7 @@ function renderGame(view) {
       const faceUp = !card.empty && (card.known || Boolean(reveal));
       const value = faceUp ? (card.known ? card.value : reveal?.value) : null;
       const selected =
-        state.matchSelection.has(index) ||
+        state.handSelection.has(index) ||
         (state.mode === 'blind-swap' && state.blindSwapOwn === index);
       const label = card.empty
         ? `你的第 ${index + 1} 个手牌位是空的`
@@ -688,7 +1042,10 @@ function renderGame(view) {
             ribbon: reveal?.kind === 'peek' ? '偷看' : '',
             unknown: !card.empty && !faceUp,
           })}
-          <span class="slot-number">${index + 1}</span>
+          <div class="slot-meta">
+            <span class="slot-number">${index + 1}</span>
+            ${!card.empty && faceUp ? `<span class="slot-memory is-private" title="只有你能看到这张牌的点数" aria-label="这张牌仅你可见">${EYE_SVG}<span class="memory-text">仅你可见</span></span>` : ''}
+          </div>
         </div>`;
     })
     .join('');
@@ -711,7 +1068,7 @@ function renderGame(view) {
       headline = view.pending ? '决定这张牌的去处' : '轮到你了';
       headlineClass = 'is-your-turn';
       subline = view.pending
-        ? '选一张手牌换牌、配对，或使用技能。'
+        ? '直接点手牌选择：选 1 张换掉，或选多张同点数一起换掉。'
         : '从牌堆摸一张，或者拿走弃牌堆顶。';
     } else {
       headline = `等待 ${current?.name ?? '玩家'} 行动`;
@@ -735,16 +1092,20 @@ function renderGame(view) {
   if (view.caboCallerId === view.viewerId) {
     youTags.push('<span class="self-tag is-coral">叫了 CABO</span>');
   }
+  const resolving = actor && Boolean(view.pending);
 
   return `
     ${headerHtml(view)}
-    <main class="game-layout" data-opponents="${opponents.length}">
+    <main class="game-layout ${resolving ? 'is-resolving' : ''}" data-opponents="${opponents.length}">
       <section class="opponents" aria-label="对手">
         ${renderOpponents(view, opponents, flashSet, actor)}
       </section>
       <section class="table-center" aria-label="牌桌中央">
         <div class="table-status">
-          <h2 class="${headlineClass}">${esc(headline)}</h2>
+          <div class="table-status-line">
+            ${turnClockHtml(view, actor, current)}
+            <h2 class="${headlineClass}">${esc(headline)}</h2>
+          </div>
           <p class="${sublineClass}">${esc(subline)}</p>
         </div>
         ${renderPiles(view, actor)}
@@ -1222,7 +1583,7 @@ function currentInteractionSignature(view) {
 function clearInteraction() {
   state.mode = null;
   state.interactionSig = '';
-  state.matchSelection.clear();
+  state.handSelection.clear();
   state.blindSwapOwn = null;
   state.blindSwapTarget = null;
 }
@@ -1262,21 +1623,9 @@ function chooseMode(mode) {
 
 function handlePick(ownerId, index, kind) {
   const view = state.view;
-  if (!view || view.phase !== PHASE.PLAYING || state.awaitingAction || !state.mode) return;
+  if (!view || view.phase !== PHASE.PLAYING || state.awaitingAction) return;
   if (view.currentPlayerId !== view.viewerId) return;
   const isOwn = ownerId === view.viewerId;
-  if (state.mode === 'swap') {
-    if (!isOwn) return;
-    sendAction({ type: 'swap', position: index });
-    return;
-  }
-  if (state.mode === 'match') {
-    if (!isOwn) return;
-    if (state.matchSelection.has(index)) state.matchSelection.delete(index);
-    else state.matchSelection.add(index);
-    renderAll();
-    return;
-  }
   if (state.mode === 'peek') {
     if (!isOwn) return;
     sendAction({ type: 'skill', targetPosition: index });
@@ -1311,7 +1660,13 @@ function handlePick(ownerId, index, kind) {
     } else {
       renderAll();
     }
+    return;
   }
+  if (!isOwn || !view.pending) return;
+  if (state.handSelection.has(index)) state.handSelection.delete(index);
+  else state.handSelection.add(index);
+  state.interactionSig = currentInteractionSignature(view);
+  renderAll();
 }
 
 function sendAction(action) {
@@ -1374,15 +1729,20 @@ function handleView(view) {
     state.hostOnline = true;
   }
   const eventNew = !firstState && view.event && view.event.seq !== state.lastEventSeq;
+  const flightPlan = eventNew ? buildFlightPlan(view.event, state.view, view) : null;
   state.view = view;
   state.hasSeenState = true;
   if (view.event) state.lastEventSeq = view.event.seq;
+  syncTurnClock(view);
 
   if (view.phase === PHASE.SCORING || view.phase === PHASE.OVER || view.phase === PHASE.LOBBY) {
     clearReveal();
-  } else if (view.reveals?.length) {
-    clearBanner();
-    applyReveal(view.reveals[0]);
+  } else {
+    if (eventNew) clearReveal();
+    if (view.reveals?.length) {
+      clearBanner();
+      applyReveal(view.reveals[0]);
+    }
   }
 
   if (
@@ -1391,7 +1751,7 @@ function handleView(view) {
     !view.pending
   ) {
     clearInteraction();
-  } else if (state.mode && state.interactionSig !== currentInteractionSignature(view)) {
+  } else if (state.interactionSig && state.interactionSig !== currentInteractionSignature(view)) {
     clearInteraction();
   }
 
@@ -1400,6 +1760,7 @@ function handleView(view) {
     showBanner(view, view.event);
   }
   renderAll();
+  if (flightPlan) runFlightPlan(flightPlan);
   state.flashEvent = null;
 }
 
@@ -1493,7 +1854,7 @@ function cleanupRoom({ clearClientKey = false } = {}) {
     entryError: '',
     mode: null,
     interactionSig: '',
-    matchSelection: new Set(),
+    handSelection: new Set(),
     blindSwapOwn: null,
     blindSwapTarget: null,
     reveal: null,
@@ -1503,6 +1864,10 @@ function cleanupRoom({ clearClientKey = false } = {}) {
     logOpen: false,
     connectionVisible: false,
     connectionSig: '',
+    turnDeadline: 0,
+    turnDurationMs: 60_000,
+    turnName: '',
+    turnIsMine: false,
   });
   dom.bannerLayer.innerHTML = '';
   dom.connectionLayer.hidden = true;
@@ -1764,12 +2129,6 @@ function handleAction(action, target) {
     case 'discard-pending':
       sendAction({ type: 'discard' });
       break;
-    case 'mode-swap':
-      chooseMode('swap');
-      break;
-    case 'mode-match':
-      chooseMode('match');
-      break;
     case 'mode-peek':
       chooseMode('peek');
       break;
@@ -1779,14 +2138,21 @@ function handleAction(action, target) {
     case 'mode-blind-swap':
       chooseMode('blind-swap');
       break;
-    case 'match-confirm':
-      if (state.matchSelection.size >= 2) {
-        sendAction({
-          type: 'match',
-          positions: [...state.matchSelection].sort((a, b) => a - b),
-        });
+    case 'apply-selection': {
+      if (state.mode || !state.view?.pending) break;
+      const you = state.view.players.find((player) => player.id === state.view.viewerId);
+      const info = handSelectionInfo(you, state.handSelection);
+      if (info.conflict) {
+        showToast('所选牌的点数不一致，请重新选择。', 'error');
+        break;
+      }
+      if (info.positions.length === 1) {
+        sendAction({ type: 'swap', position: info.positions[0] });
+      } else if (info.positions.length >= 2) {
+        sendAction({ type: 'match', positions: info.positions });
       }
       break;
+    }
     case 'cancel-mode':
       clearInteraction();
       renderAll();
@@ -1974,6 +2340,7 @@ function init() {
     globalThis.__CABO_DEBUG__ = { state };
   }
   renderAll();
+  setInterval(updateTurnClock, 250);
 }
 
 init();

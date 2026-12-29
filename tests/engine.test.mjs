@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   CaboEngine,
   PHASE,
+  TURN_TIME_MS,
   buildView,
   calculateRoundScores,
   createDeck,
@@ -104,6 +105,30 @@ test('initial view keeps opponents hidden but shows the viewer their own known c
   assert.equal(other.players[1].cards[3].value, 10);
   assert.equal(own.viewerIsHost, true);
   assert.equal(other.viewerIsHost, false);
+});
+
+test('the 60-second decision clock is shown to everyone and resets after a draw', () => {
+  const clock = { now: 1_000 };
+  const engine = new CaboEngine({ random: seeded(11), clock: () => clock.now });
+  engine.addPlayer('甲', { isHost: true });
+  engine.addPlayer('乙');
+  assert.equal(engine.startGame().ok, true);
+  engine.action(engine.players[0].id, { type: 'peek-ready' });
+  engine.action(engine.players[1].id, { type: 'peek-ready' });
+  assert.equal(engine.phase, PHASE.PLAYING);
+  clock.now = 31_000;
+  let view = buildView(engine, engine.players[1].id);
+  assert.equal(view.turnDurationMs, TURN_TIME_MS);
+  assert.equal(view.turnRemainingMs, 30_000);
+
+  clock.now = 40_000;
+  drawValue(engine, 5);
+  assert.equal(engine.action(engine.currentPlayer.id, { type: 'draw' }).ok, true);
+  view = buildView(engine, engine.players[1].id);
+  assert.equal(view.turnRemainingMs, 60_000);
+  clock.now = 70_001;
+  view = buildView(engine, engine.players[1].id);
+  assert.equal(view.turnRemainingMs, 29_999);
 });
 
 test('draw is private, swap replaces a slot and advances the turn', () => {

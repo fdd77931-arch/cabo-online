@@ -1,4 +1,4 @@
-import { PEEK_MS, buildView, cleanName } from './engine.js';
+import { PEEK_MS, TURN_TIME_MS, buildView, cleanName } from './engine.js';
 import { chooseBotAction, fallbackBotAction, pickBotName } from './ai.js';
 import {
   AI_ROUND_READY_MS,
@@ -280,6 +280,17 @@ export class HostController {
     this.transport.publish({ kind: 'state', from: 'host', to: clientId, view });
   }
 
+  autoActionFor(player) {
+    if (this.engine.pending) {
+      if (this.engine.pending.fromDiscard) {
+        const position = player.hand.findIndex(Boolean);
+        return position >= 0 ? { type: 'swap', position } : null;
+      }
+      return { type: 'discard' };
+    }
+    return { type: 'draw' };
+  }
+
   tick() {
     if (this.stopped || this.status !== 'online') return;
     const now = this.clock();
@@ -342,24 +353,33 @@ export class HostController {
       const peer = current
         ? [...this.peers.values()].find((entry) => entry.playerId === current.id)
         : null;
-      if (
+      const offlineExpired =
         current &&
         peer &&
         !peer.connected &&
-        now - peer.lastSeen > GUEST_OFFLINE_AFTER_MS + AUTOPLAY_GRACE_MS
+        now - peer.lastSeen > GUEST_OFFLINE_AFTER_MS + AUTOPLAY_GRACE_MS;
+      const clockExpired =
+        current &&
+        !current.isAi &&
+        now - this.engine.turnChangedAt >= TURN_TIME_MS;
+      if (
+        current &&
+        !current.isAi &&
+        (offlineExpired || clockExpired)
       ) {
-        let action = null;
-        if (this.engine.pending) {
-          if (this.engine.pending.fromDiscard) {
-            const position = current.hand.findIndex(Boolean);
-            if (position >= 0) action = { type: 'swap', position };
-          } else {
-            action = { type: 'discard' };
+        const action = this.autoActionFor(current);
+        if (action && this.engine.action(current.id, action).ok) {
+          changed = true;
+          if (!offlineExpired) {
+            const label =
+              action.type === 'draw'
+                ? '摸了一张牌'
+                : action.type === 'discard'
+                  ? '弃掉了摸到的牌'
+                  : '换入了一张手牌';
+            this.engine.note(`${current.name} 操作超过 60 秒，系统已自动${label}`, 'warning');
           }
-        } else {
-          action = { type: 'draw' };
         }
-        if (action && this.engine.action(current.id, action).ok) changed = true;
       }
       if (current?.isAi) {
         if (this.aiNextAt === 0) this.aiNextAt = now + AI_THINK_MS;
