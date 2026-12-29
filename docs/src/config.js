@@ -1,0 +1,14 @@
+/**
+ * The relay only forwards opaque encrypted envelopes. No card or player data
+ * is sent to the broker in plaintext. Override the URL before loading the app
+ * if you deploy your own MQTT-over-WebSocket broker.
+ */
+export const RELAY_URL =
+  globalThis.__CABO_RELAY_URL__ || 'wss://broker.emqx.io:8084/mqtt';
+
+export const HEARTBEAT_MS = 2_600;
+export const HOST_OFFLINE_AFTER_MS = 12_000;
+export const GUEST_OFFLINE_AFTER_MS = 12_000;
+export const LOBBY_REMOVE_AFTER_MS = 25_000;
+export const AUTOPLAY_GRACE_MS = 8_000;
+export const ROOM_CODE_LENGTH = 6;

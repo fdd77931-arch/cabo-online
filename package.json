@@ -1,0 +1,18 @@
+{
+  "name": "cabo-online",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A polished, browser-based 2–4 player online CABO card game for GitHub Pages.",
+  "scripts": {
+    "test": "node --test --test-force-exit tests/*.test.mjs",
+    "serve": "python3 -m http.server 4173 -d docs",
+    "e2e": "node tests/e2e.mjs"
+  },
+  "dependencies": {
+    "mqtt": "5.14.1"
+  },
+  "devDependencies": {
+    "playwright-core": "1.55.0"
+  }
+}
