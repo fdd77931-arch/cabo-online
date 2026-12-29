@@ -25,6 +25,7 @@ export const PEEK_MS = 12_000;
 export const TURN_TIME_MS = 60_000;
 export const SPY_REVEAL_MS = 6_000;
 export const PEEK_REVEAL_MS = 4_500;
+export const CABO_FAILURE_PENALTY = 10;
 
 const VALUE_COUNTS = Object.freeze({
   0: 2,
@@ -115,7 +116,9 @@ export function calculateRoundScores(players, caboCallerId = null) {
     for (const p of players) {
       roundScores[p.id] = sums[p.id];
     }
-    roundScores[caboCallerId] = caboSuccess ? 0 : callerSum * 2;
+    roundScores[caboCallerId] = caboSuccess
+      ? 0
+      : callerSum + CABO_FAILURE_PENALTY;
     if (caller) {
       // Kept explicitly for readability: only the caller's score is replaced.
     }

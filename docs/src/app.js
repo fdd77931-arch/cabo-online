@@ -1,4 +1,5 @@
 import {
+  CABO_FAILURE_PENALTY,
   CaboEngine,
   PHASE,
   SKILL_LABELS,
@@ -1639,7 +1640,7 @@ function renderRoundDialogContent(view) {
   if (kamikaze) badges.push('<span class="score-badge is-warning">神风特攻</span>');
   if (caller) {
     badges.push(
-      `<span class="score-badge ${round.caboSuccess ? 'is-good' : 'is-cabo'}">CABO ${round.caboSuccess ? '成功 · 0 分' : '失败 · 手牌翻倍'}</span>`,
+      `<span class="score-badge ${round.caboSuccess ? 'is-good' : 'is-cabo'}">CABO ${round.caboSuccess ? '成功 · 0 分' : `失败 · 手牌 +${CABO_FAILURE_PENALTY}`}</span>`,
     );
   }
   if (!caller && !kamikaze) badges.push('<span class="score-badge">无人叫 CABO</span>');
@@ -1650,7 +1651,7 @@ function renderRoundDialogContent(view) {
   } else if (caller) {
     summary = round.caboSuccess
       ? `${caller.name} 叫 CABO 成功，手牌点数不高于任何人，本局记 0 分。`
-      : `${caller.name} 叫 CABO 失败，手牌点数翻倍，本局记 ${caller.roundScore} 分。`;
+      : `${caller.name} 叫 CABO 失败，手牌合计 ${caller.handSum} 分，额外加 ${CABO_FAILURE_PENALTY} 分，本局记 ${caller.roundScore} 分。`;
   }
   if (resetIds.size) {
     const names = round.scores

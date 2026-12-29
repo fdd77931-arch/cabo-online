@@ -472,14 +472,16 @@ test('CABO gives every other player exactly one extra turn, then scores', () => 
   );
 });
 
-test('score sheet: CABO failure doubles the caller and success zeroes them', () => {
+test('score sheet: CABO failure adds 10 to the caller hand and success zeroes them', () => {
   const players = (sums) => sums.map((values, index) => ({
     id: `p${index}`,
     hand: cards(values),
   }));
-  const failed = calculateRoundScores(players([[9, 1], [4, 2], [3, 3]]), 'p0');
+  // Caller has 14 points against 6 and 6: the new penalty is 14 + 10 = 24,
+  // not the old 14 × 2 = 28.
+  const failed = calculateRoundScores(players([[9, 5], [4, 2], [3, 3]]), 'p0');
   assert.equal(failed.caboSuccess, false);
-  assert.deepEqual(Object.values(failed.roundScores), [20, 6, 6]);
+  assert.deepEqual(Object.values(failed.roundScores), [24, 6, 6]);
   const succeeded = calculateRoundScores(players([[5], [5], [9]]), 'p0');
   assert.equal(succeeded.caboSuccess, true);
   assert.deepEqual(Object.values(succeeded.roundScores), [0, 5, 9]);
