@@ -210,6 +210,7 @@ export class CaboEngine {
       clientId,
       hand: [],
       known: [],
+      publicKnown: [],
       totalScore: 0,
       resetUsed: false,
       connected: true,
@@ -284,10 +285,12 @@ export class CaboEngine {
     for (const p of this.players) {
       p.hand = [];
       p.known = [];
+      p.publicKnown = [];
       p.aiMemory = {};
       for (let i = 0; i < 4; i += 1) {
         p.hand.push(this.deck.pop());
         p.known.push(false);
+        p.publicKnown.push(false);
       }
       // Everyone remembers their two outer cards at the start of a round.
       p.known[0] = true;
@@ -295,6 +298,9 @@ export class CaboEngine {
       // Bots "look" instantly and never hold up the human peek screen.
       if (p.isAi) this.readyForTurn.add(p.id);
     }
+    // CABO opens with one card face-up beside the draw pile.
+    const openedCard = this.deck.pop();
+    this.discard = openedCard ? [openedCard] : [];
     this.currentIndex = this.nextStarterSeat % this.players.length;
     this.nextStarterSeat = (this.nextStarterSeat + 1) % this.players.length;
     this.phase = PHASE.PEEK;
@@ -303,6 +309,9 @@ export class CaboEngine {
     this.roundStartedAt = now;
     this.turnChangedAt = now;
     this._log(`第 ${this.roundNumber} 局开始，${this.currentPlayer.name} 先手`, 'system');
+    if (openedCard) {
+      this._log(`弃牌堆翻开一张 ${openedCard.value} 点牌`, 'system');
+    }
     this._event({ kind: 'round-start' });
     this.revision += 1;
   }
@@ -441,7 +450,7 @@ export class CaboEngine {
     this.pending = { ...card, fromDiscard: false };
     this.turnChangedAt = this.clock();
     this._log(`${player.name} 从牌堆摸了一张牌`, 'action');
-    this._event({ kind: 'draw', actorId: player.id });
+    this._event({ kind: 'draw', actorId: player.id, fromDiscard: false });
     this.revision += 1;
     return ok();
   }
@@ -453,7 +462,12 @@ export class CaboEngine {
     this.pending = { ...card, fromDiscard: true };
     this.turnChangedAt = this.clock();
     this._log(`${player.name} 拿走了弃牌堆顶的 ${card.value} 点牌`, 'action');
-    this._event({ kind: 'take-discard', actorId: player.id, value: card.value });
+    this._event({
+      kind: 'take-discard',
+      actorId: player.id,
+      value: card.value,
+      fromDiscard: true,
+    });
     this.revision += 1;
     return ok();
   }
@@ -501,13 +515,15 @@ export class CaboEngine {
     }
     if (!player.hand[position]) return fail('这个位置已经空了');
     const oldCard = player.hand[position];
+    const fromDiscard = Boolean(this.pending.fromDiscard);
     player.hand[position] = this.pending;
     player.known[position] = true;
+    player.publicKnown[position] = fromDiscard;
     this._forgetPosition(player.id, position);
     this.discard.push(oldCard);
     this.pending = null;
     this._log(`${player.name} 把新牌放进了第 ${position + 1} 个位置`, 'action');
-    this._event({ kind: 'swap', actorId: player.id, position });
+    this._event({ kind: 'swap', actorId: player.id, position, fromDiscard });
     this._advanceTurn();
     this.revision += 1;
     return ok();
@@ -533,6 +549,7 @@ export class CaboEngine {
     const values = positions.map((position) => player.hand[position].value);
     const allSame = values.every((value) => value === values[0]);
     const drawnCard = this.pending;
+    const drawnFromDiscard = Boolean(drawnCard.fromDiscard);
 
     if (allSame) {
       const discardedCards = [];
@@ -540,15 +557,26 @@ export class CaboEngine {
         discardedCards.push(player.hand[position]);
         player.hand[position] = null;
         player.known[position] = false;
+        player.publicKnown[position] = false;
         this._forgetPosition(player.id, position);
       }
       this.discard.push(...discardedCards);
       const firstPosition = Math.min(...positions);
       player.hand[firstPosition] = drawnCard;
       player.known[firstPosition] = true;
+      player.publicKnown[firstPosition] = drawnFromDiscard;
       this.pending = null;
       this._log(`${player.name} 配对成功，手牌减少了 ${positions.length - 1} 张`, 'good');
-      this._event({ kind: 'match', actorId: player.id, success: true, positions });
+      this._event({
+        kind: 'match',
+        actorId: player.id,
+        success: true,
+        positions,
+        fromDiscard: drawnFromDiscard,
+        // These cards are now public on the discard pile, so the client may
+        // show each one face-up while it flies out of its exact hand slot.
+        discardedValues: values,
+      });
       this._advanceTurn();
     } else {
       this.pending = null;
@@ -561,10 +589,12 @@ export class CaboEngine {
         if (penaltyPosition < 0) {
           player.hand.push(penalty);
           player.known.push(false);
+          player.publicKnown.push(false);
           penaltyPosition = player.hand.length - 1;
         } else {
           player.hand[penaltyPosition] = penalty;
           player.known[penaltyPosition] = false;
+          player.publicKnown[penaltyPosition] = false;
         }
       }
       this._event({
@@ -573,6 +603,7 @@ export class CaboEngine {
         success: false,
         positions,
         penaltyPosition,
+        fromDiscard: drawnFromDiscard,
       });
       if (this.phase === PHASE.PLAYING) this._advanceTurn();
     }
@@ -698,10 +729,16 @@ export class CaboEngine {
     // This helper is called before the pending card is discarded. It only swaps
     // the two selected hand cards; the caller handles the discard and turn.
     const ownCard = player.hand[ownPosition];
+    const ownWasPublic = Boolean(player.publicKnown?.[ownPosition]);
+    const targetWasPublic = Boolean(target.publicKnown?.[targetPosition]);
     player.hand[ownPosition] = target.hand[targetPosition];
     target.hand[targetPosition] = ownCard;
-    player.known[ownPosition] = false;
-    target.known[targetPosition] = false;
+    // A face-up public card stays known to everyone when it changes hands;
+    // a hidden card remains hidden after a blind swap.
+    player.known[ownPosition] = targetWasPublic;
+    target.known[targetPosition] = ownWasPublic;
+    player.publicKnown[ownPosition] = targetWasPublic;
+    target.publicKnown[targetPosition] = ownWasPublic;
     this._forgetPosition(player.id, ownPosition);
     this._forgetPosition(target.id, targetPosition);
   }
@@ -854,15 +891,23 @@ export function buildView(engine, viewerId, extra = {}) {
       !engine.caboCallerId &&
       engine.phase === PHASE.PLAYING,
     players: engine.players.map((p) => {
-      const showValues = p.id === viewerId || revealAll;
+      const showPeekValues = engine.phase === PHASE.PEEK && p.id === viewerId;
       const cards = (p.hand || []).map((card, index) => {
         if (!card) {
-          return { empty: true, known: true };
+          return { empty: true, known: true, public: false };
         }
-        const known = showValues && (revealAll || p.known[index]);
+        const publicKnown = Boolean(p.publicKnown?.[index]);
+        // A privately remembered card is not sent to the browser outside the
+        // opening peek. Humans really have to remember it; only cards placed
+        // from the discard pile stay face-up for everyone.
+        const known =
+          revealAll ||
+          publicKnown ||
+          (showPeekValues && Boolean(p.known[index]));
         return {
           empty: false,
           known,
+          public: publicKnown,
           ...(known ? { value: card.value } : {}),
         };
       });

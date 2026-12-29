@@ -182,6 +182,33 @@ test('bot blind-swaps using spy memory and forgets positions changed by the swap
   assert.equal(bot.known[1], false);
 });
 
+test('bot treats a discard-derived card as public and does not spend a spy on it', () => {
+  const { engine, host, bot } = makeBotTable();
+  setHand(bot, [4, 10, 2, 3], [0, 1, 2, 3]);
+  setHand(host, [13, 6, 0, 9], []);
+  host.publicKnown = [true, false, false, false];
+  bot.aiMemory = {};
+  giveBotTurn(engine, { pending: { id: 'spy', value: 9, fromDiscard: false } });
+  const spy = chooseBotAction(engine, bot);
+  assert.deepEqual(spy, {
+    type: 'skill',
+    targetPlayerId: host.id,
+    targetPosition: 1,
+  });
+
+  // The public card is worth 0, lower than every card the bot remembers.
+  setHand(host, [5, 0, 13, 7], []);
+  host.publicKnown = [false, true, false, false];
+  bot.aiMemory = { [host.id]: { 0: 5, 2: 13, 3: 7 } };
+  giveBotTurn(engine, { pending: { id: 'swap', value: 11, fromDiscard: false } });
+  assert.deepEqual(chooseBotAction(engine, bot), {
+    type: 'skill',
+    targetPlayerId: host.id,
+    targetPosition: 1,
+    myPosition: 1,
+  });
+});
+
 test('bot memories are forgotten when a spied card is replaced, and reset next round', () => {
   const { engine, host, bot } = makeBotTable();
   setHand(host, [1, 2, 3, 4], [0, 1, 2, 3]);

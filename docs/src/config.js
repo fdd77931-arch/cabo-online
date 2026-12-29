@@ -4,7 +4,7 @@
  * if you deploy your own MQTT-over-WebSocket broker.
  */
 export const RELAY_URL =
-  globalThis.__CABO_RELAY_URL__ || 'wss://test.mosquitto.org:8081/mqtt';
+  globalThis.__CABO_RELAY_URL__ || 'wss://broker.emqx.io:8084/mqtt';
 
 export const HEARTBEAT_MS = 2_600;
 export const HOST_OFFLINE_AFTER_MS = 12_000;

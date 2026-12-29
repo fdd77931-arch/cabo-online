@@ -38,10 +38,11 @@ function cards(values) {
   return values.map((value, index) => ({ id: `t${index}`, value }));
 }
 
-function setHand(engine, playerIndex, values, known = []) {
+function setHand(engine, playerIndex, values, known = [], publicKnown = []) {
   const player = engine.players[playerIndex];
   player.hand = cards(values);
   player.known = values.map((_, index) => known.includes(index));
+  player.publicKnown = values.map((_, index) => publicKnown.includes(index));
   return player;
 }
 
@@ -67,7 +68,7 @@ test('deck has 52 cards with the expected values and skill mapping', () => {
   assert.equal(skillFor(13), null);
 });
 
-test('start deals four cards each, remembers outer cards, and waits for everyone', () => {
+test('start deals four cards each, turns over one discard, remembers outer cards, and waits for everyone', () => {
   const engine = makeTable(['甲', '乙', '丙'], { ready: false });
   assert.equal(engine.phase, PHASE.PEEK);
   assert.equal(engine.players.length, 3);
@@ -75,7 +76,9 @@ test('start deals four cards each, remembers outer cards, and waits for everyone
     assert.equal(player.hand.length, 4);
     assert.deepEqual(player.known, [true, false, false, true]);
   }
-  assert.equal(engine.deck.length, 52 - 12);
+  assert.equal(engine.deck.length, 52 - 12 - 1);
+  assert.equal(engine.discard.length, 1);
+  assert.equal(engine.discard[0].value, 8);
   assert.deepEqual(engine.availableActions(engine.currentPlayer.id), []);
 
   engine.action(engine.players[0].id, { type: 'peek-ready' });
@@ -86,6 +89,7 @@ test('start deals four cards each, remembers outer cards, and waits for everyone
   assert.equal(engine.currentPlayer.id, engine.players[0].id);
   assert.deepEqual(engine.availableActions(engine.players[0].id), [
     'draw',
+    'take-discard',
     'call-cabo',
   ]);
 });
@@ -105,6 +109,139 @@ test('initial view keeps opponents hidden but shows the viewer their own known c
   assert.equal(other.players[1].cards[3].value, 10);
   assert.equal(own.viewerIsHost, true);
   assert.equal(other.viewerIsHost, false);
+});
+
+test('once play starts remembered cards flip back in the view, even for their owner', () => {
+  const engine = makeTable(['甲', '乙'], { ready: false });
+  setHand(engine, 0, [13, 7, 9, 11], [0, 3]);
+  setHand(engine, 1, [12, 8, 6, 10], [0, 3]);
+  for (const player of engine.players) {
+    assert.equal(engine.action(player.id, { type: 'peek-ready' }).ok, true);
+  }
+  assert.equal(engine.phase, PHASE.PLAYING);
+
+  for (const player of engine.players) {
+    const view = buildView(engine, player.id);
+    for (const seat of view.players) {
+      for (const card of seat.cards) {
+        assert.equal(card.known, false);
+        assert.equal(card.public, false);
+        assert.equal('value' in card, false);
+      }
+    }
+  }
+  assert.equal(JSON.stringify(buildView(engine, engine.players[0].id)).includes('"value":13'), false);
+});
+
+test('a card taken from the discard pile becomes a public face-up hand card for everyone', () => {
+  const engine = makeTable();
+  const actor = setHand(engine, 0, [1, 2, 3, 4], []);
+  setHand(engine, 1, [5, 6, 7, 8], []);
+  engine.discard = cards([9]);
+
+  const before = buildView(engine, engine.players[1].id);
+  assert.equal(before.discardTop, 9);
+  assert.equal(engine.action(actor.id, { type: 'take-discard' }).ok, true);
+  assert.equal(engine.pending.fromDiscard, true);
+  assert.equal(engine.action(actor.id, { type: 'swap', position: 1 }).ok, true);
+  assert.deepEqual(actor.hand.map((card) => card.value), [1, 9, 3, 4]);
+  assert.deepEqual(actor.publicKnown, [false, true, false, false]);
+  assert.equal(actor.known[1], true);
+  assert.equal(engine.discard.at(-1).value, 2);
+  assert.equal(engine.event.kind, 'swap');
+  assert.equal(engine.event.fromDiscard, true);
+
+  for (const viewer of engine.players) {
+    const view = buildView(engine, viewer.id);
+    const cardsView = view.players[0].cards;
+    assert.equal(cardsView[1].public, true);
+    assert.equal(cardsView[1].known, true);
+    assert.equal(cardsView[1].value, 9);
+    for (const position of [0, 2, 3]) {
+      assert.equal(cardsView[position].public, false);
+      assert.equal('value' in cardsView[position], false);
+    }
+  }
+  const replayed = buildView(engine, actor.id);
+  assert.equal(JSON.stringify(replayed.players[1]).includes('"value":5'), false);
+});
+
+test('a private card swapped in from the deck flips back down, replacing public status', () => {
+  const engine = makeTable();
+  const actor = setHand(engine, 0, [1, 2, 3, 4], [], [1]);
+  setHand(engine, 1, [5, 6, 7, 8], []);
+  const otherViewBefore = buildView(engine, engine.players[1].id);
+  assert.equal(otherViewBefore.players[0].cards[1].value, 2);
+
+  drawValue(engine, 7);
+  engine.action(actor.id, { type: 'draw' });
+  assert.equal(engine.event.fromDiscard, false);
+  assert.equal(engine.action(actor.id, { type: 'swap', position: 1 }).ok, true);
+  assert.equal(actor.hand[1].value, 7);
+  assert.equal(actor.known[1], true);
+  assert.equal(actor.publicKnown[1], false);
+  assert.equal(engine.event.fromDiscard, false);
+  assert.equal(engine.discard.at(-1).value, 2);
+
+  for (const viewer of engine.players) {
+    const cardsView = buildView(engine, viewer.id).players[0].cards;
+    assert.equal(cardsView[1].public, false);
+    assert.equal(cardsView[1].known, false);
+    assert.equal('value' in cardsView[1], false);
+    assert.equal('value' in cardsView[0], false);
+  }
+});
+
+test('a successful match from the discard pile is public and reports every discarded card value', () => {
+  const engine = makeTable();
+  const actor = setHand(engine, 0, [4, 8, 4, 9], [0, 1, 2, 3]);
+  setHand(engine, 1, [6, 6, 2, 3]);
+  engine.discard = cards([9]);
+  assert.equal(engine.action(actor.id, { type: 'take-discard' }).ok, true);
+  assert.equal(engine.action(actor.id, { type: 'match', positions: [0, 2] }).ok, true);
+
+  assert.equal(engine.event.kind, 'match');
+  assert.equal(engine.event.fromDiscard, true);
+  assert.deepEqual(engine.event.discardedValues, [4, 4]);
+  assert.deepEqual(actor.hand.map((card) => card?.value ?? null), [9, 8, null, 9]);
+  assert.equal(actor.publicKnown[0], true);
+  assert.equal(actor.publicKnown[1], false);
+  for (const viewer of engine.players) {
+    const cardsView = buildView(engine, viewer.id).players[0].cards;
+    assert.equal(cardsView[0].public, true);
+    assert.equal(cardsView[0].value, 9);
+    assert.equal('value' in cardsView[1], false);
+    assert.equal('value' in cardsView[3], false);
+  }
+});
+
+test('a public card stays public when a blind swap moves it across the table', () => {
+  const engine = makeTable();
+  const actor = setHand(engine, 0, [1, 2, 3, 4], [], [1]);
+  const target = setHand(engine, 1, [5, 6, 7, 8], [], [2]);
+  drawValue(engine, 11);
+  engine.action(actor.id, { type: 'draw' });
+  assert.equal(
+    engine.action(actor.id, {
+      type: 'skill',
+      targetPlayerId: target.id,
+      myPosition: 1,
+      targetPosition: 2,
+    }).ok,
+    true,
+  );
+
+  assert.deepEqual(actor.hand.map((card) => card.value), [1, 7, 3, 4]);
+  assert.deepEqual(target.hand.map((card) => card.value), [5, 6, 2, 8]);
+  assert.equal(actor.publicKnown[1], true);
+  assert.equal(target.publicKnown[2], true);
+  assert.equal(actor.known[1], true);
+  assert.equal(target.known[2], true);
+  for (const viewer of engine.players) {
+    const view = buildView(engine, viewer.id);
+    assert.equal(view.players[0].cards[1].value, 7);
+    assert.equal(view.players[1].cards[2].value, 2);
+  }
 });
 
 test('the 60-second decision clock is shown to everyone and resets after a draw', () => {

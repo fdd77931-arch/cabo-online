@@ -33,6 +33,11 @@ const browser = await chromium.launch({
 let failed = false;
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  if (process.env.CABO_RELAY_URL) {
+    await context.addInitScript((url) => {
+      globalThis.__CABO_RELAY_URL__ = url;
+    }, process.env.CABO_RELAY_URL);
+  }
   const page = await context.newPage();
   const problems = [];
   page.on('pageerror', (error) => problems.push(error.message));

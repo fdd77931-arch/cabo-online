@@ -1964,6 +1964,12 @@ button.pile:disabled {
   color: #ecf9c8;
 }
 
+.slot-memory.is-public {
+  border: 1px solid rgba(139, 227, 255, 0.45);
+  background: rgba(105, 209, 255, 0.16);
+  color: #d6f5ff;
+}
+
 .slot-memory .eye-icon {
   width: 11px;
   height: 11px;
@@ -2091,6 +2097,22 @@ button.card:hover {
   font-weight: 900;
   line-height: 1.15;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+.card-selected-mark {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 2;
+  border-radius: 999px;
+  padding: 2px 6px;
+  background: var(--lime);
+  color: var(--ink);
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 1.2;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
   pointer-events: none;
 }
 
@@ -2298,6 +2320,12 @@ button.card:hover {
   font-weight: 800;
   line-height: 1.2;
   white-space: nowrap;
+}
+
+.private-chip.is-public {
+  border-color: rgba(139, 227, 255, 0.45);
+  background: rgba(105, 209, 255, 0.16);
+  color: #d6f5ff;
 }
 
 .private-chip .eye-icon {

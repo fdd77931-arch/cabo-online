@@ -36,11 +36,21 @@ const browser = await chromium.launch({
   headless: process.env.HEADED !== '1',
   args: ['--no-proxy-server'],
 });
+const relayOverride = process.env.CABO_RELAY_URL || '';
+const newContext = async (options) => {
+  const context = await browser.newContext(options);
+  if (relayOverride) {
+    await context.addInitScript((url) => {
+      globalThis.__CABO_RELAY_URL__ = url;
+    }, relayOverride);
+  }
+  return context;
+};
 
 let failed = false;
 try {
-  const hostContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-  const guestContext = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+  const hostContext = await newContext({ viewport: { width: 1440, height: 1000 } });
+  const guestContext = await newContext({ viewport: { width: 1366, height: 768 } });
   const host = await hostContext.newPage();
   const guest = await guestContext.newPage();
   const problems = [];
@@ -97,9 +107,27 @@ try {
   assert.equal(await host.locator('[data-turn-clock]').count(), 1);
   const initialClock = Number(await host.locator('[data-turn-seconds]').innerText());
   assert.ok(initialClock > 0 && initialClock <= 60, '60-second turn clock is visible');
-  assert.equal(await host.locator('.slot-memory.is-private').count(), 2);
-  assert.match(await host.locator('.slot-memory.is-private').first().innerText(), /仅你可见/);
-  console.log('✓ 开局显示 60 秒倒计时，记住的外侧两张牌标有「仅你可见」');
+  assert.equal(await host.locator('.slot-memory.is-private').count(), 0);
+  assert.equal(await host.locator('.card-unknown-mark').count(), 0);
+  const initialHandImages = await host
+    .locator('.hand .card img')
+    .evaluateAll((images) => images.map((image) => image.getAttribute('src') || ''));
+  assert.equal(initialHandImages.length, 4);
+  assert.ok(
+    initialHandImages.every((src) => src.includes('card_back.webp')),
+    'remembered cards are flipped back face down after the opening peek',
+  );
+  const initialDiscard = await host.locator('.pile[data-pile-anchor="discard"] .card img').getAttribute('src');
+  assert.match(initialDiscard, /card_\d+\.webp/, 'the opening discard card is face up');
+  assert.equal(
+    Number(await host.locator('.pile[data-pile-anchor="discard"] .pile-count').innerText()),
+    1,
+  );
+  assert.equal(
+    await host.evaluate(() => window.__CABO_DEBUG__.state.engine.discard.length),
+    1,
+  );
+  console.log('✓ 开局 60 秒倒计时、弃牌堆翻开 1 张明牌，记住的外侧两张牌已翻回牌背');
 
   // Deterministic table for the spy → CABO → scoring path.
   await host.evaluate(() => {
@@ -214,7 +242,25 @@ try {
   assert.equal(shortScreen.needsScroll, false, 'desktop table fits without scrolling after selection');
   console.log('✓ 1366×768 短屏：选中手牌后操作按钮仍在首屏，桌面牌桌无需滚动');
   await guest.locator('[data-action="apply-selection"]').click();
-  await guest.waitForSelector('.flight-card', { timeout: 3_000 });
+  await wait(
+    guest,
+    () => {
+      const labels = [...document.querySelectorAll('.flight-label')].map((label) => label.textContent);
+      return (
+        labels.includes('你的第 1 张 → 弃牌堆') &&
+        labels.includes('你的第 2 张 → 弃牌堆') &&
+        labels.includes('摸到的牌 → 第 1 张')
+      );
+    },
+    null,
+    '配对动画标出每张旧牌和换入位置',
+    8_000,
+  );
+  const matchFlightLabels = await guest.locator('.flight-label').allInnerTexts();
+  assert.ok(matchFlightLabels.includes('你的第 1 张 → 弃牌堆'));
+  assert.ok(matchFlightLabels.includes('你的第 2 张 → 弃牌堆'));
+  assert.ok(matchFlightLabels.includes('摸到的牌 → 第 1 张'));
+  console.log('✓ 配对动画逐个标出手牌位：第 1、2 张 → 弃牌堆，摸到的牌 → 第 1 张');
   await wait(
     host,
     () => {
@@ -246,7 +292,23 @@ try {
   await host.locator('[data-pick="own"][data-index="0"]').click();
   assert.match(await host.locator('[data-action="apply-selection"]').innerText(), /换掉第 1 张/);
   await host.locator('[data-action="apply-selection"]').click();
-  await host.waitForSelector('.flight-card', { timeout: 3_000 });
+  await wait(
+    host,
+    () => {
+      const labels = [...document.querySelectorAll('.flight-label')].map((label) => label.textContent);
+      return (
+        labels.includes('你的第 1 张 → 弃牌堆') &&
+        labels.includes('摸到的牌 → 第 1 张')
+      );
+    },
+    null,
+    '单张换牌动画标出旧牌和新牌位置',
+    8_000,
+  );
+  const swapFlightLabels = await host.locator('.flight-label').allInnerTexts();
+  assert.ok(swapFlightLabels.includes('你的第 1 张 → 弃牌堆'));
+  assert.ok(swapFlightLabels.includes('摸到的牌 → 第 1 张'));
+  console.log('✓ 单张换牌动画标出旧牌来自第 1 张，新牌落入第 1 张');
   await wait(
     host,
     () => window.__CABO_DEBUG__.state.engine.players[0].hand[0]?.value === 2,
@@ -254,6 +316,136 @@ try {
     '房主引擎确认单张换牌成功',
   );
   console.log('✓ 单张换牌：直接点手牌选中，再按上下文按钮换掉，并有飞行动画');
+
+  // Round 2, guest's turn: take the known discard card and place it in slot 2.
+  await wait(
+    guest,
+    () => {
+      const button = document.querySelector('[data-action="take-discard"]');
+      return button && !button.disabled;
+    },
+    null,
+    '轮到访客拿弃牌堆',
+  );
+  await host.evaluate(() => {
+    const { engine, controller } = window.__CABO_DEBUG__.state;
+    const guestPlayer = engine.players[1];
+    guestPlayer.hand = [1, 2, 3, 4].map((value, i) => ({ id: `public${i}`, value }));
+    guestPlayer.known = [true, true, true, true];
+    guestPlayer.publicKnown = [false, false, false, false];
+    engine.discard = [{ id: 'public-discard', value: 6 }];
+    controller.broadcast();
+  });
+  await wait(
+    guest,
+    () => document.querySelector('[data-action="take-discard"]')?.textContent.includes('6 点'),
+    null,
+    '访客收到弃牌堆顶为 6 点的新状态',
+  );
+  assert.match(await guest.locator('[data-action="take-discard"]').innerText(), /6/);
+  await guest.locator('[data-action="take-discard"]').click();
+  await wait(
+    host,
+    () => {
+      const labels = [...document.querySelectorAll('.flight-label')].map((label) => label.textContent);
+      return labels.includes('弃牌堆顶 → 小满');
+    },
+    null,
+    '对手看到访客拿走弃牌堆顶的动画',
+    8_000,
+  );
+  const hostPendingFlightRatio = await host.evaluate(() => {
+    const ghost = [...document.querySelectorAll('.flight-card')].find(
+      (card) => card.querySelector('.flight-label')?.textContent === '弃牌堆顶 → 小满',
+    );
+    const rect = ghost.getBoundingClientRect();
+    return rect.width / rect.height;
+  });
+  assert.ok(
+    hostPendingFlightRatio > 0.65 && hostPendingFlightRatio < 0.76,
+    'a draw animation seen by an opponent keeps the card aspect ratio',
+  );
+  await guest.waitForSelector('.pending-summary');
+  assert.match(
+    await guest.locator('.pending-summary .private-chip.is-public').innerText(),
+    /明牌 · 对手可见/,
+  );
+  assert.equal(
+    await guest.locator('.pending-summary .card .card-ribbon').innerText(),
+    '公开',
+  );
+  await guest.locator('[data-pick="own"][data-index="1"]').click();
+  await guest.locator('[data-action="apply-selection"]').click();
+  const guestPublicFlight = wait(
+    guest,
+    () => {
+      const labels = [...document.querySelectorAll('.flight-label')].map((label) => label.textContent);
+      return (
+        labels.includes('你的第 2 张 → 弃牌堆') &&
+        labels.includes('弃牌堆明牌 → 第 2 张')
+      );
+    },
+    null,
+    '访客看到公开牌换入第 2 张的动画',
+    8_000,
+  );
+  const hostPublicFlight = wait(
+    host,
+    () => {
+      const labels = [...document.querySelectorAll('.flight-label')].map((label) => label.textContent);
+      return labels.includes('弃牌堆明牌 → 第 2 张');
+    },
+    null,
+    '对手看到访客换入公开牌的动画',
+    8_000,
+  );
+  await Promise.all([guestPublicFlight, hostPublicFlight]);
+  const publicGuestLabels = await guest.locator('.flight-label').allInnerTexts();
+  assert.ok(publicGuestLabels.includes('你的第 2 张 → 弃牌堆'));
+  assert.ok(publicGuestLabels.includes('弃牌堆明牌 → 第 2 张'));
+  const publicHostLabels = await host.locator('.flight-label').allInnerTexts();
+  assert.ok(publicHostLabels.includes('弃牌堆明牌 → 第 2 张'));
+  const guestId = await host.evaluate(
+    () => window.__CABO_DEBUG__.state.engine.players[1].id,
+  );
+  await wait(
+    host,
+    (id) => {
+      const card = document.querySelector(
+        `.opponent[data-player-id="${id}"] .card[data-slot="${id}:1"]`,
+      );
+      const image = card?.querySelector('img');
+      return (
+        image &&
+        /card_6\.webp/.test(image.getAttribute('src') || '') &&
+        card.querySelector('.card-ribbon')?.textContent === '公开'
+      );
+    },
+    guestId,
+    '对手看到访客换入的公开明牌 6 点',
+  );
+  const hostSeesPublic = await host.evaluate((id) => {
+    const player = window.__CABO_DEBUG__.state.view.players.find((entry) => entry.id === id);
+    return { public: player.cards[1].public, value: player.cards[1].value };
+  }, guestId);
+  assert.deepEqual(hostSeesPublic, { public: true, value: 6 });
+  await wait(
+    guest,
+    (id) => {
+      const card = document.querySelector(`.hand .card[data-slot="${id}:1"]`);
+      return (
+        card &&
+        /card_6\.webp/.test(card.querySelector('img')?.getAttribute('src') || '') &&
+        card.querySelector('.card-ribbon')?.textContent === '公开'
+      );
+    },
+    guestId,
+    '访客自己的换入牌显示为公开明牌',
+  );
+  assert.equal(await guest.locator('.slot-memory.is-public').count(), 1);
+  assert.equal(await guest.locator('.slot-memory.is-private').count(), 0);
+  assert.equal(await host.locator('.slot-memory.is-private').count(), 0);
+  console.log('✓ 弃牌堆换入第 2 张：换入的 6 点正面朝上，访客和对手都看到「公开」');
 
   assert.deepEqual(problems, [], `浏览器控制台出现错误：\n${problems.join('\n')}`);
   console.log('E2E 全部通过。');

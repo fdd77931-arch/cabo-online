@@ -4,6 +4,7 @@
  * The bot never reads a face-down card it has not seen. It estimates unseen
  * cards by the deck average and only targets opponent cards using:
  *   - public information (hand sizes, empty slots, discard top), and
+ *   - face-up cards placed from the discard pile, and
  *   - its own spy memories (engine player.aiMemory).
  */
 
@@ -123,6 +124,11 @@ function opponentChoices(engine, player) {
     .filter((entry) => entry.positions.length > 0);
 }
 
+function opponentKnownValue(player, target, position) {
+  if (target.publicKnown?.[position]) return target.hand[position]?.value;
+  return player.aiMemory?.[target.id]?.[position];
+}
+
 function chooseSkill(engine, player, skill) {
   if (skill === 'peek') {
     for (let index = 0; index < player.hand.length; index += 1) {
@@ -140,7 +146,10 @@ function chooseSkill(engine, player, skill) {
     const memory = player.aiMemory || {};
     for (const { target, positions } of opponents) {
       for (const position of positions) {
-        if (memory[target.id]?.[position] === undefined) {
+        if (
+          !target.publicKnown?.[position] &&
+          memory[target.id]?.[position] === undefined
+        ) {
           return {
             type: 'skill',
             targetPlayerId: target.id,
@@ -154,7 +163,6 @@ function chooseSkill(engine, player, skill) {
 
   // Blind swap: prefer a remembered low opponent card, otherwise risk a
   // high known card against an unremembered slot. Never inspect hidden values.
-  const memory = player.aiMemory || {};
   let bestTrade = null;
   let highestOwn = null;
   for (let ownPosition = 0; ownPosition < player.hand.length; ownPosition += 1) {
@@ -165,7 +173,7 @@ function chooseSkill(engine, player, skill) {
     }
     for (const { target, positions } of opponents) {
       for (const targetPosition of positions) {
-        const remembered = memory[target.id]?.[targetPosition];
+        const remembered = opponentKnownValue(player, target, targetPosition);
         if (remembered === undefined) continue;
         const gain = ownCard.value - remembered;
         if (gain < 3) continue;
@@ -187,7 +195,7 @@ function chooseSkill(engine, player, skill) {
   if (highestOwn && highestOwn.value >= 11) {
     for (const { target, positions } of opponents) {
       for (const targetPosition of positions) {
-        if (memory[target.id]?.[targetPosition] === undefined) {
+        if (opponentKnownValue(player, target, targetPosition) === undefined) {
           return {
             type: 'skill',
             targetPlayerId: target.id,

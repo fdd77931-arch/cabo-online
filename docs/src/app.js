@@ -191,6 +191,7 @@ function renderCard({
   const trulyFaceUp = faceUp && value !== null && value !== undefined;
   const inner = [
     `<img src="${cardImage(value, trulyFaceUp)}" alt="" draggable="false" />`,
+    selected ? '<span class="card-selected-mark">已选</span>' : '',
     ribbon ? `<span class="card-ribbon">${esc(ribbon)}</span>` : '',
     unknown ? '<span class="card-unknown-mark" aria-hidden="true">?</span>' : '',
   ].join('');
@@ -443,20 +444,6 @@ function oldPendingRect() {
   return oldRect('.pending-summary .card');
 }
 
-function oldActorAnchorRect(actorId, viewerId) {
-  if (actorId === viewerId) {
-    return (
-      oldPendingRect() ||
-      oldRect(`.hand .card${slotSelector(actorId, 0)}`) ||
-      oldRect('.self-area')
-    );
-  }
-  return (
-    oldRect(`.opponent[data-player-id="${actorId}"] .opponent-hand .card`) ||
-    oldRect(`.opponent[data-player-id="${actorId}"]`)
-  );
-}
-
 function eventCardValue(view, playerId, index) {
   if (!view) return null;
   const player = view.players.find((entry) => entry.id === playerId);
@@ -464,10 +451,22 @@ function eventCardValue(view, playerId, index) {
   return card && card.known && card.value !== undefined ? card.value : null;
 }
 
+function publicCardValue(view, playerId, index) {
+  if (!view) return null;
+  const player = view.players.find((entry) => entry.id === playerId);
+  const card = player?.cards?.[index];
+  return card && card.public && card.value !== undefined ? card.value : null;
+}
+
+function flightActorName(view, viewerId, playerId) {
+  if (playerId === viewerId) return '你';
+  return view?.players?.find((player) => player.id === playerId)?.name || '对手';
+}
+
 function actorPendingDestination(actorId, viewerId) {
   return actorId === viewerId
     ? '.pending-summary .card'
-    : `.opponent[data-player-id="${actorId}"] .opponent-hand .card`;
+    : `.opponent[data-player-id="${actorId}"] .opponent-head`;
 }
 
 /**
@@ -481,6 +480,7 @@ function buildFlightPlan(event, oldView, newView) {
   const actorId = event.actorId;
   const flights = [];
   const deck = () => oldRect('.pile[data-pile-anchor="deck"] .pile-card-wrap');
+  const discardRect = () => oldRect('.pile[data-pile-anchor="discard"] .pile-card-wrap');
   const discard = '.pile[data-pile-anchor="discard"] .pile-card-wrap';
   const add = (from, to, value, label, options = {}) => {
     if (!from || !to) return;
@@ -493,43 +493,95 @@ function buildFlightPlan(event, oldView, newView) {
       duration: options.duration || 560,
       arc: options.arc ?? -1,
       hideTarget: Boolean(options.hideTarget),
+      sizeFrom: options.sizeFrom || '',
     });
   };
   const actorIsViewer = actorId === viewerId;
-  const pendingValue = actorIsViewer ? oldView.pending?.value ?? null : null;
+  const actorName = flightActorName(oldView, viewerId, actorId);
+  const actorPossessive = actorIsViewer ? '你的' : `${actorName}的`;
+  const opponentCardSize = `.opponent[data-player-id="${actorId}"] .opponent-hand .card`;
+  const sourceForPending = () => {
+    if (actorIsViewer) return oldPendingRect() || deck();
+    return event.fromDiscard ? discardRect() || deck() : deck();
+  };
+  const sourceForIncoming = () => {
+    if (actorIsViewer && oldPendingRect()) return oldPendingRect();
+    return event.fromDiscard ? discardRect() || deck() : deck();
+  };
+  const incomingValue = (position) => {
+    const publicValue = publicCardValue(newView, actorId, position);
+    if (publicValue !== null) return publicValue;
+    return actorIsViewer ? oldView.pending?.value ?? null : null;
+  };
+  const outgoingValue = (position) =>
+    newView.discardTop ?? eventCardValue(oldView, actorId, position);
+  const handLabel = (position) => `${actorPossessive}第 ${position + 1} 张`;
+  const incomingLabel = (position) =>
+    event.fromDiscard
+      ? `弃牌堆明牌 → 第 ${position + 1} 张`
+      : `摸到的牌 → 第 ${position + 1} 张`;
 
   if (event.kind === 'draw') {
     const to = actorPendingDestination(actorId, viewerId);
-    add(deck(), to, actorIsViewer ? newView.pending?.value ?? null : null, '摸牌', {
-      hideTarget: actorIsViewer,
-      arc: -1,
-    });
+    add(
+      deck(),
+      to,
+      actorIsViewer ? newView.pending?.value ?? null : null,
+      actorIsViewer ? '牌堆 → 待定牌' : `牌堆 → ${actorName}`,
+      {
+        hideTarget: actorIsViewer,
+        arc: -1,
+        sizeFrom: actorIsViewer ? '' : opponentCardSize,
+      },
+    );
   } else if (event.kind === 'take-discard') {
     const to = actorPendingDestination(actorId, viewerId);
-    add(oldRect('.pile[data-pile-anchor="discard"] .pile-card-wrap'), to, event.value, '拿到', {
-      hideTarget: actorIsViewer,
-      arc: -1,
-    });
+    add(
+      discardRect(),
+      to,
+      event.value,
+      actorIsViewer ? '弃牌堆顶 → 待定牌' : `弃牌堆顶 → ${actorName}`,
+      {
+        hideTarget: actorIsViewer,
+        arc: -1,
+        sizeFrom: actorIsViewer ? '' : opponentCardSize,
+      },
+    );
   } else if (event.kind === 'discard') {
-    const from = actorIsViewer ? oldPendingRect() : oldActorAnchorRect(actorId, viewerId);
-    add(from, discard, newView.discardTop ?? event.value, '弃掉', {
-      hideTarget: true,
-      arc: -1,
-    });
+    add(
+      actorIsViewer ? oldPendingRect() || deck() : deck(),
+      discard,
+      newView.discardTop ?? event.value,
+      `${actorPossessive}待定牌 → 弃牌堆`,
+      {
+        hideTarget: true,
+        arc: -1,
+      },
+    );
   } else if (event.kind === 'swap') {
-    const oldValue = newView.discardTop ?? eventCardValue(oldView, actorId, event.position);
-    const from = actorIsViewer ? oldPendingRect() : oldActorAnchorRect(actorId, viewerId);
-    add(oldRect(slotSelector(actorId, event.position)), discard, oldValue, '旧牌弃掉', {
-      duration: 520,
-      hideTarget: true,
-      arc: -1,
-    });
-    add(from, slotSelector(actorId, event.position), pendingValue, `换入 · 第 ${event.position + 1} 张`, {
-      delay: 170,
-      duration: 600,
-      hideTarget: true,
-      arc: 1,
-    });
+    add(
+      oldRect(slotSelector(actorId, event.position)),
+      discard,
+      outgoingValue(event.position),
+      `${handLabel(event.position)} → 弃牌堆`,
+      {
+        duration: 560,
+        hideTarget: true,
+        arc: -1,
+      },
+    );
+    add(
+      sourceForIncoming(),
+      slotSelector(actorId, event.position),
+      incomingValue(event.position),
+      incomingLabel(event.position),
+      {
+        delay: 190,
+        duration: 620,
+        hideTarget: true,
+        arc: 1,
+      },
+    );
   } else if (event.kind === 'match') {
     if (event.success) {
       const positions = event.positions || [];
@@ -537,11 +589,11 @@ function buildFlightPlan(event, oldView, newView) {
         add(
           oldRect(slotSelector(actorId, position)),
           discard,
-          eventCardValue(oldView, actorId, position),
-          '换掉的牌',
+          event.discardedValues?.[index] ?? eventCardValue(oldView, actorId, position),
+          `${handLabel(position)} → 弃牌堆`,
           {
-            delay: index * 70,
-            duration: 520,
+            delay: index * 90,
+            duration: 560,
             hideTarget: true,
             arc: -1,
           },
@@ -549,50 +601,66 @@ function buildFlightPlan(event, oldView, newView) {
       });
       if (positions.length) {
         const firstPosition = Math.min(...positions);
-        const from = actorIsViewer ? oldPendingRect() : deck();
         add(
-          from,
+          sourceForIncoming(),
           slotSelector(actorId, firstPosition),
-          pendingValue,
-          `换入 · 第 ${firstPosition + 1} 张`,
+          incomingValue(firstPosition),
+          incomingLabel(firstPosition),
           {
-            delay: positions.length * 80 + 120,
-            duration: 600,
+            delay: positions.length * 90 + 150,
+            duration: 620,
             hideTarget: true,
             arc: 1,
           },
         );
       }
     } else {
-      const from = actorIsViewer ? oldPendingRect() : oldActorAnchorRect(actorId, viewerId);
-      add(from, discard, newView.discardTop ?? pendingValue, '弃掉', {
-        duration: 520,
-        hideTarget: true,
-        arc: -1,
-      });
-      if (event.penaltyPosition !== null && event.penaltyPosition !== undefined) {
-        add(deck(), slotSelector(actorId, event.penaltyPosition), null, '惩罚牌', {
-          delay: 180,
-          duration: 580,
+      add(
+        sourceForPending(),
+        discard,
+        newView.discardTop ?? event.value ?? null,
+        `${actorPossessive}待定牌 → 弃牌堆`,
+        {
+          duration: 520,
           hideTarget: true,
-          arc: 1,
-        });
+          arc: -1,
+        },
+      );
+      if (event.penaltyPosition !== null && event.penaltyPosition !== undefined) {
+        add(
+          deck(),
+          slotSelector(actorId, event.penaltyPosition),
+          null,
+          `盲抽惩罚牌 → ${actorPossessive}第 ${event.penaltyPosition + 1} 张`,
+          {
+            delay: 200,
+            duration: 580,
+            hideTarget: true,
+            arc: 1,
+          },
+        );
       }
     }
   } else if (event.kind === 'skill' && event.skill === 'swap') {
+    const targetId = event.targetPlayerId;
+    const actorSide = actorIsViewer ? '你的' : `${actorName}的`;
+    const targetSide =
+      targetId === viewerId
+        ? '你的'
+        : `${flightActorName(oldView, viewerId, targetId)}的`;
     add(
       oldRect(slotSelector(actorId, event.myPosition)),
-      slotSelector(event.targetPlayerId, event.targetPosition),
-      null,
-      '盲换',
-      { duration: 660, hideTarget: true, arc: -1 },
+      slotSelector(targetId, event.targetPosition),
+      eventCardValue(oldView, actorId, event.myPosition),
+      `${actorSide}第 ${event.myPosition + 1} 张 → ${targetSide}第 ${event.targetPosition + 1} 张`,
+      { duration: 700, hideTarget: true, arc: -1 },
     );
     add(
-      oldRect(slotSelector(event.targetPlayerId, event.targetPosition)),
+      oldRect(slotSelector(targetId, event.targetPosition)),
       slotSelector(actorId, event.myPosition),
-      null,
-      '盲换',
-      { duration: 660, hideTarget: true, arc: 1 },
+      eventCardValue(oldView, targetId, event.targetPosition),
+      `${targetSide}第 ${event.targetPosition + 1} 张 → ${actorSide}第 ${event.myPosition + 1} 张`,
+      { delay: 90, duration: 700, hideTarget: true, arc: 1 },
     );
   }
 
@@ -613,14 +681,20 @@ function runFlightPlan(plan) {
     const source = flight.from;
     if (!destination || !target || !source) continue;
 
-    const ghostLeft = source.left + (source.width - target.width) / 2;
-    const ghostTop = source.top + (source.height - target.height) / 2;
+    const sizeRect =
+      (flight.sizeFrom ? rectOf(document.querySelector(flight.sizeFrom)) : null) || target;
+    const ghostWidth = sizeRect.width;
+    const ghostHeight = sizeRect.height;
+    const destinationLeft = target.left + (target.width - ghostWidth) / 2;
+    const destinationTop = target.top + (target.height - ghostHeight) / 2;
+    const ghostLeft = source.left + (source.width - ghostWidth) / 2;
+    const ghostTop = source.top + (source.height - ghostHeight) / 2;
     const ghost = document.createElement('div');
     ghost.className = 'flight-card';
     ghost.style.left = `${ghostLeft}px`;
     ghost.style.top = `${ghostTop}px`;
-    ghost.style.width = `${target.width}px`;
-    ghost.style.height = `${target.height}px`;
+    ghost.style.width = `${ghostWidth}px`;
+    ghost.style.height = `${ghostHeight}px`;
     const image = document.createElement('img');
     image.src =
       flight.value === null || flight.value === undefined
@@ -637,8 +711,8 @@ function runFlightPlan(plan) {
     }
     dom.flightLayer.append(ghost);
 
-    const dx = target.left - ghostLeft;
-    const dy = target.top - ghostTop;
+    const dx = destinationLeft - ghostLeft;
+    const dy = destinationTop - ghostTop;
     const distance = Math.hypot(dx, dy);
     const midX = dx * 0.5;
     const midY = dy * 0.5 + flight.arc * Math.min(92, 26 + distance * 0.1);
@@ -675,11 +749,9 @@ function runFlightPlan(plan) {
   for (const [target, finishAt] of hiddenTargets.entries()) {
     const restore = () => {
       target.style.opacity = '';
-      target.style.transition = '';
     };
     restoreFns.push(restore);
     target.style.opacity = '0';
-    target.style.transition = 'opacity 140ms ease';
     setTimeout(restore, Math.max(0, finishAt - 30));
   }
   dom.flightLayer._restoreTargets = restoreFns;
@@ -689,19 +761,23 @@ function handSelectionInfo(you, selection = state.handSelection) {
   const positions = [...selection]
     .filter((position) => you?.cards?.[position] && !you.cards[position].empty)
     .sort((a, b) => a - b);
-  const knownValues = [
+  const publicValues = [
     ...new Set(
       positions
-        .filter((position) => you.cards[position].known && you.cards[position].value !== undefined)
+        .filter(
+          (position) =>
+            you.cards[position].public &&
+            you.cards[position].value !== undefined,
+        )
         .map((position) => you.cards[position].value),
     ),
   ];
   return {
     positions,
-    knownValues,
-    conflict: knownValues.length > 1,
-    allKnown:
-      positions.length > 0 && positions.every((position) => you.cards[position].known),
+    publicValues,
+    conflict: publicValues.length > 1,
+    allPublic:
+      positions.length > 0 && positions.every((position) => you.cards[position].public),
   };
 }
 
@@ -744,7 +820,11 @@ function renderOpponents(view, opponents, flashSet, actor) {
       const cards = player.cards
         .map((card, index) => {
           const reveal = !card.empty ? activeRevealFor(view, player.id, index) : null;
-          const faceUp = Boolean(reveal) && reveal.kind === 'spy';
+          const spyReveal = reveal && reveal.kind === 'spy' ? reveal : null;
+          const publicFaceUp =
+            !card.empty && Boolean(card.public) && card.known && card.value !== undefined;
+          const faceUp = Boolean(spyReveal) || publicFaceUp;
+          const value = spyReveal ? spyReveal.value : publicFaceUp ? card.value : null;
           const selected =
             state.mode === 'blind-swap' &&
             state.blindSwapTarget?.ownerId === player.id &&
@@ -752,10 +832,10 @@ function renderOpponents(view, opponents, flashSet, actor) {
           const label = card.empty
             ? `${player.name} 的第 ${index + 1} 个手牌位是空的`
             : faceUp
-              ? `${player.name} 的第 ${index + 1} 张牌，侦察结果 ${reveal.value} 点`
-              : `${player.name} 的第 ${index + 1} 张牌，尚未翻开`;
+              ? `${player.name} 的第 ${index + 1} 张牌，${spyReveal ? '侦察结果' : '公开明牌'}，${value} 点`
+              : `${player.name} 的第 ${index + 1} 张牌，牌背朝上`;
           return renderCard({
-            value: faceUp ? reveal.value : null,
+            value,
             faceUp,
             empty: card.empty,
             sizeClass: 'card--opponent',
@@ -766,7 +846,7 @@ function renderOpponents(view, opponents, flashSet, actor) {
             selected,
             flash: flashSet.has(`${player.id}:${index}`),
             label,
-            ribbon: faceUp ? '侦察' : '',
+            ribbon: spyReveal ? '侦察' : publicFaceUp ? '公开' : '',
           });
         })
         .join('');
@@ -915,11 +995,11 @@ function actionTrayHtml(view, you, actor) {
     } else if (count === 1) {
       copy = `已选第 ${info.positions[0] + 1} 张，点击「换掉第 ${info.positions[0] + 1} 张」完成换牌。`;
     } else if (info.conflict) {
-      copy = `已知点数不一致（${info.knownValues.join('、')}），不能一起换掉。`;
-    } else if (info.allKnown) {
-      copy = `已选 ${count} 张同点数牌，确认后一起换掉。`;
+      copy = `公开牌点数不一致（${info.publicValues.join('、')}），不能一起换掉。`;
+    } else if (info.allPublic) {
+      copy = `已选 ${count} 张同点数公开牌，确认后一起换掉。`;
     } else {
-      copy = `含未记住的牌；点数不同会盲抽一张惩罚牌。`;
+      copy = `只有点数相同才会成功，否则盲抽一张惩罚牌。`;
     }
     let apply = '';
     if (count === 1) {
@@ -946,15 +1026,18 @@ function actionTrayHtml(view, you, actor) {
       </div>`;
   }
 
+  const pendingIsPublic = Boolean(pending.fromDiscard);
   return `
     <div class="pending-summary">
-      ${renderCard({ value: pending.value, faceUp: true, label: `你拿到了 ${pending.value} 点牌` })}
+      ${renderCard({ value: pending.value, faceUp: true, ribbon: pendingIsPublic ? '公开' : '', label: `你拿到了 ${pending.value} 点牌` })}
       <div>
         <div class="pending-title">
           <strong>你拿到了 ${pending.value} 点${skill ? ` · ${SKILL_LABELS[skill]}` : ''}</strong>
-          <span class="private-chip">${EYE_SVG}<span>仅你可见</span></span>
+          ${pendingIsPublic
+            ? '<span class="private-chip is-public">明牌 · 对手可见</span>'
+            : `<span class="private-chip">${EYE_SVG}<span>仅你可见</span></span>`}
         </div>
-        <small>${pending.fromDiscard ? '来自弃牌堆，只能选牌换掉。' : '点手牌选择要换掉的牌；也可用技能或弃掉。'}</small>
+        <small>${pendingIsPublic ? '来自弃牌堆；换入后会成为公开明牌。' : '点手牌选择要换掉的牌；也可用技能或弃掉。'}</small>
       </div>
     </div>
     <div class="action-buttons">${trayButtons}</div>
@@ -1015,6 +1098,8 @@ function renderGame(view) {
   const selfCards = (you?.cards || [])
     .map((card, index) => {
       const reveal = !card.empty ? activeRevealFor(view, you.id, index) : null;
+      const isPublic = !card.empty && Boolean(card.public);
+      const temporaryPeek = reveal?.kind === 'peek';
       const faceUp = !card.empty && (card.known || Boolean(reveal));
       const value = faceUp ? (card.known ? card.value : reveal?.value) : null;
       const selected =
@@ -1022,9 +1107,13 @@ function renderGame(view) {
         (state.mode === 'blind-swap' && state.blindSwapOwn === index);
       const label = card.empty
         ? `你的第 ${index + 1} 个手牌位是空的`
-        : faceUp
-          ? `你的第 ${index + 1} 张牌，${value} 点`
-          : `你的第 ${index + 1} 张牌，尚未记住`;
+        : isPublic
+          ? `你的第 ${index + 1} 张牌，公开明牌，${value} 点`
+          : temporaryPeek
+            ? `你的第 ${index + 1} 张牌，偷看结果，${value} 点`
+            : faceUp
+              ? `你的第 ${index + 1} 张牌，${value} 点，记住后翻回牌背`
+              : `你的第 ${index + 1} 张牌，牌背朝上，靠记忆`;
       return `
         <div class="hand-slot ${selected ? 'is-selected' : ''}">
           ${renderCard({
@@ -1039,12 +1128,15 @@ function renderGame(view) {
             selected,
             flash: flashSet.has(`${you.id}:${index}`),
             label,
-            ribbon: reveal?.kind === 'peek' ? '偷看' : '',
-            unknown: !card.empty && !faceUp,
+            ribbon: isPublic ? '公开' : temporaryPeek ? '偷看' : '',
           })}
           <div class="slot-meta">
             <span class="slot-number">${index + 1}</span>
-            ${!card.empty && faceUp ? `<span class="slot-memory is-private" title="只有你能看到这张牌的点数" aria-label="这张牌仅你可见">${EYE_SVG}<span class="memory-text">仅你可见</span></span>` : ''}
+            ${isPublic
+              ? '<span class="slot-memory is-public" title="这张牌所有人都能看到" aria-label="公开明牌">公开</span>'
+              : temporaryPeek
+                ? `<span class="slot-memory is-private" title="只有你能看到这张牌的点数" aria-label="这张牌仅你可见">${EYE_SVG}<span class="memory-text">仅你可见</span></span>`
+                : ''}
           </div>
         </div>`;
     })
