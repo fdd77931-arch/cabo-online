@@ -40,7 +40,7 @@ const browser = await chromium.launch({
 let failed = false;
 try {
   const hostContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-  const guestContext = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+  const guestContext = await browser.newContext({ viewport: { width: 1366, height: 768 } });
   const host = await hostContext.newPage();
   const guest = await guestContext.newPage();
   const problems = [];
@@ -202,6 +202,17 @@ try {
   await guest.locator('[data-pick="own"][data-index="1"]').click();
   assert.match(await guest.locator('.match-count').innerText(), /2/);
   assert.match(await guest.locator('[data-action="apply-selection"]').innerText(), /替换选中的 2 张/);
+  const shortScreen = await guest.evaluate(() => {
+    const layout = document.querySelector('.game-layout');
+    const apply = document.querySelector('[data-action="apply-selection"]').getBoundingClientRect();
+    return {
+      applyVisible: apply.top >= 0 && apply.bottom <= window.innerHeight,
+      needsScroll: layout.scrollHeight > layout.clientHeight + 1,
+    };
+  });
+  assert.equal(shortScreen.applyVisible, true, 'apply button stays in the 1366x768 viewport');
+  assert.equal(shortScreen.needsScroll, false, 'desktop table fits without scrolling after selection');
+  console.log('✓ 1366×768 短屏：选中手牌后操作按钮仍在首屏，桌面牌桌无需滚动');
   await guest.locator('[data-action="apply-selection"]').click();
   await guest.waitForSelector('.flight-card', { timeout: 3_000 });
   await wait(

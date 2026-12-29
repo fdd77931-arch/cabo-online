@@ -911,15 +911,15 @@ function actionTrayHtml(view, you, actor) {
     const count = info.positions.length;
     let copy = '';
     if (count === 0) {
-      copy = '直接点自己的手牌：选 <strong>1 张</strong>换掉，或选<strong>多张同点数</strong>的牌一起换掉。';
+      copy = '直接点手牌：选 <strong>1 张</strong>换掉，或选<strong>多张同点数</strong>一起换掉。';
     } else if (count === 1) {
-      copy = `已选第 ${info.positions[0] + 1} 张。点「换掉这张」把它与刚拿到的牌交换，旧牌进入弃牌堆。`;
+      copy = `已选第 ${info.positions[0] + 1} 张，点击「换掉第 ${info.positions[0] + 1} 张」完成换牌。`;
     } else if (info.conflict) {
-      copy = `已选 ${count} 张，但已知点数不一致（${info.knownValues.join('、')}），不能一起换掉。请取消其中一张。`;
+      copy = `已知点数不一致（${info.knownValues.join('、')}），不能一起换掉。`;
     } else if (info.allKnown) {
-      copy = `已选 ${count} 张同点数牌，确认后用刚拿到的牌替换它们。`;
+      copy = `已选 ${count} 张同点数牌，确认后一起换掉。`;
     } else {
-      copy = `已选 ${count} 张，其中包括尚未记住的牌；若点数不同，会换牌失败并盲抽一张惩罚牌。`;
+      copy = `含未记住的牌；点数不同会盲抽一张惩罚牌。`;
     }
     let apply = '';
     if (count === 1) {
@@ -954,7 +954,7 @@ function actionTrayHtml(view, you, actor) {
           <strong>你拿到了 ${pending.value} 点${skill ? ` · ${SKILL_LABELS[skill]}` : ''}</strong>
           <span class="private-chip">${EYE_SVG}<span>仅你可见</span></span>
         </div>
-        <small>${pending.fromDiscard ? '来自弃牌堆：只能选牌换掉，单张或多张同点数都可以。' : '直接点手牌选择要换掉的牌；也可以使用技能或直接弃掉它。'}</small>
+        <small>${pending.fromDiscard ? '来自弃牌堆，只能选牌换掉。' : '点手牌选择要换掉的牌；也可用技能或弃掉。'}</small>
       </div>
     </div>
     <div class="action-buttons">${trayButtons}</div>

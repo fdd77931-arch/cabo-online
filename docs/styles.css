@@ -3780,27 +3780,52 @@ dialog.modal[open] {
 }
 
 @media (min-width: 721px) {
-  .game-layout.is-resolving .table-center {
-    gap: 6px;
+  .self-area {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(300px, 28vw, 380px);
+    grid-template-rows: auto auto;
+    column-gap: clamp(14px, 2vw, 24px);
+    align-items: center;
   }
 
-  .game-layout.is-resolving .piles {
-    --pile-width: clamp(60px, 6.4vw, 92px);
+  .self-head {
+    grid-column: 1 / -1;
   }
 
-  .game-layout.is-resolving .self-area {
-    padding-top: 7px;
-    padding-bottom: 8px;
+  .hand {
+    grid-column: 1;
+    grid-row: 2;
+    min-width: 0;
   }
 
-  .game-layout.is-resolving .hand {
-    padding-top: 9px;
-    padding-bottom: 6px;
+  .self-area .action-tray {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: stretch;
+    justify-content: center;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    margin-top: 0;
+    border-top: 0;
+    border-left: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 0 0 0 clamp(12px, 1.5vw, 20px);
+    gap: 7px;
   }
 
-  .game-layout.is-resolving .action-tray {
-    gap: 6px;
-    padding-top: 7px;
+  .self-area .action-tray .turn-prompt,
+  .self-area .action-tray .pending-summary,
+  .self-area .action-tray .action-buttons,
+  .self-area .action-tray .mode-prompt {
+    width: 100%;
+  }
+
+  .self-area .action-tray .pending-summary {
+    justify-content: flex-start;
+  }
+
+  .mode-prompt {
+    width: min(760px, 100%);
   }
 }
 
